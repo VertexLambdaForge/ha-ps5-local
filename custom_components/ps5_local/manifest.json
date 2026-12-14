@@ -1,6 +1,7 @@
 {
   "domain": "ps5_local",
   "name": "PlayStation 5 (local)",
+  "categories": ["media_entertainment.gaming"],
   "codeowners": ["@VertexLambdaForge"],
   "config_flow": true,
   "dependencies": ["network"],

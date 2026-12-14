@@ -6,7 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-First public version, planned as `0.1.0` (beta). Verified on a real PS5 with Home Assistant 2026.12:
+## [0.1.0] - 2026-12-14
+
+First public version (beta). Verified on a real PS5 with Home Assistant 2026.12:
 pairing, turn on and rest mode through Home Assistant, state polling across VLANs, restart without
 pairing again, the network-range search and the silent-period handling. Covered only by simulated tests so
 far: DHCP discovery, the broadcast search, read-only mode on a real installation, a console that loses
