@@ -1,0 +1,47 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Before pasting logs or diagnostics, remove IP addresses, host names, MAC
+        addresses and any identifier you do not want to make public.**
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.2"
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console firmware (Settings > System > System Software)
+  - type: dropdown
+    id: network
+    attributes:
+      label: Is Home Assistant on the same network segment (VLAN) as the console?
+      options: ["Yes", "No, they are on different VLANs", "Not sure"]
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and logs
+      description: >
+        Download the diagnostics of the integration entry (already redacted) and paste the relevant lines.
+        For more detail enable debug logging for `custom_components.ps5_local`, reproduce the problem and paste
+        only the lines about `ps5_local`.
+      render: text

@@ -1,0 +1,159 @@
+{
+  "config": {
+    "flow_title": "{name} ({host})",
+    "step": {
+      "user": {
+        "title": "PlayStation 5 (local)",
+        "description": "Leave both fields empty to search for your PS5 in this network: Home Assistant asks every console that is in the same network segment (broadcast), so you do not have to type anything. Or enter the exact IP address of your PS5, **or** a network range to search (for example `192.0.2.0/24`) if the console is on another VLAN. Fill in at most one of the two fields. The console must be on or in rest mode, and reachable from Home Assistant (UDP 9302; full control also needs TCP 9295).\n\nSearching a range sends one small UDP packet to every address of the range (up to 1024 addresses, private RFC 1918 networks only). Use it only on your own network.",
+        "data": {
+          "host": "IP address",
+          "subnet": "Network range to search (CIDR)"
+        },
+        "data_description": {
+          "host": "Leave empty to search this network, or if you search a range.",
+          "subnet": "Leave empty to search this network, or if you know the IP address. Useful when the console is on another VLAN."
+        }
+      },
+      "scan_results": {
+        "title": "Consoles found",
+        "description": "Choose the console to set up. Consoles that are already configured are not listed.",
+        "data": {
+          "console": "Console"
+        }
+      },
+      "mode": {
+        "title": "How should {name} be used?",
+        "description": "Reading the state needs no pairing. Controlling the console (turn on, rest mode) needs the pairing steps. You can pair later from the integration's *Reconfigure* option.",
+        "menu_options": {
+          "control": "Full control (pair with the console)",
+          "monitor": "Read-only state (no pairing)"
+        }
+      },
+      "discovery_confirm": {
+        "title": "PlayStation 5 found",
+        "description": "A PS5 named **{name}** was found at {host}. Do you want to set it up? Next you choose between full control (needs the pairing PIN shown on the console) and read-only state (needs nothing)."
+      },
+      "account": {
+        "title": "PlayStation Network account",
+        "description": "Pairing needs your numeric PSN account ID. It was found in the PlayStation Network integration. To use a different account, type its ID below.",
+        "data": {
+          "account": "Account",
+          "account_id": "Other account ID (optional)"
+        }
+      },
+      "account_manual": {
+        "title": "PlayStation Network account ID",
+        "description": "Enter your numeric PSN account ID (not your online ID). Tip: set up the PlayStation Network integration first and it will be found automatically.",
+        "data": {
+          "account_id": "Account ID"
+        }
+      },
+      "pair": {
+        "title": "Pair {name}",
+        "description": "On the console go to **Settings → System → Remote Play → Link Device** and keep that screen open. Enter the 8-digit PIN it shows. The PIN expires after about 5 minutes.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Pair {name} again",
+        "description": "The console no longer accepts Home Assistant (the pairing was removed or the console was reset). Check that **{host}** is really your console's address, then pair it again with a new PIN."
+      },
+      "reconfigure_menu": {
+        "title": "Reconfigure the console",
+        "menu_options": {
+          "reconfigure_address": "Change the console address",
+          "reconfigure_pair": "Pair now to turn it on and off"
+        }
+      },
+      "reconfigure_address": {
+        "title": "Change the console address",
+        "data": {
+          "host": "IP address"
+        }
+      },
+      "reconfigure_pair": {
+        "title": "Pair {name}",
+        "description": "The console must be on or in rest mode. Next you will choose the PSN account and enter the PIN from **Settings → System → Remote Play → Link Device**. The entities that only read the state are kept."
+      }
+    },
+    "error": {
+      "cannot_connect": "The console does not answer. Check the IP address, that it is on or in rest mode, and that UDP 9302 is allowed.",
+      "not_ps5": "That device answered but it is not a PS5.",
+      "invalid_account_id": "The account ID must be a number (not your online ID).",
+      "invalid_pin": "The PIN must be exactly 8 digits.",
+      "registration_failed": "The console rejected the pairing. Check the PIN (it expires after about 5 minutes) and the account ID.",
+      "pair_not_ready": "Could not reach the pairing service. Open Settings → System → Remote Play → Link Device on the console and try again.",
+      "wrong_device": "That address belongs to a different console.",
+      "unknown": "Unexpected error. See the Home Assistant log.",
+      "invalid_host": "Enter the console's IPv4 address (for example 192.0.2.50), not a host name.",
+      "host_or_subnet": "Fill in either the IP address or the network range to search, not both. Leave both empty to search this network.",
+      "invalid_subnet": "Enter a private IPv4 range of at most 1024 addresses, for example 192.0.2.0/24 (not a public or IPv6 range).",
+      "no_consoles_found": "No new console answered. A search without an address only sees your own network segment: if the console is on another VLAN, type a network range (CIDR) such as 192.0.2.0/24. Also check that it is on or in rest mode, that UDP 9302 is allowed to it, and that it is not already configured."
+    },
+    "abort": {
+      "already_configured": "This console is already configured.",
+      "already_in_progress": "This console is already being set up.",
+      "cannot_connect": "The console found on the network does not answer. Check that it is on or in rest mode and that UDP 9302 is allowed.",
+      "not_ps5": "A Sony device was found on the network but it is not a PS5.",
+      "unknown": "Unexpected error while checking the discovered device. See the Home Assistant log.",
+      "reauth_successful": "The console was paired again.",
+      "reconfigure_successful": "The console address was updated.",
+      "wrong_device": "The console at the saved address is not the one that was configured.",
+      "reauth_not_needed": "This console is in read-only mode: there is no pairing to renew.",
+      "paired": "The console is paired. Turning it on and off is now available.",
+      "dhcp_mismatch": "The network announcement does not come from the paired console (different MAC address), so the saved address was not changed.",
+      "address_conflict": "A console is still answering at the saved address, so it was not moved."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PlayStation 5 (local)",
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        },
+        "data_description": {
+          "scan_interval": "How often the console state is queried. Lower is faster but sends more network traffic."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "console_busy": {
+      "message": "Another device is using Remote Play on the console. Try again when it disconnects."
+    },
+    "registration_revoked": {
+      "message": "The console rejected Home Assistant. Pair it again from the integration page."
+    },
+    "cannot_reach": {
+      "message": "Could not reach the console: {detail}"
+    },
+    "command_failed": {
+      "message": "The console command failed: {detail}"
+    },
+    "wake_timeout": {
+      "message": "The console did not turn on in time. Check that 'Stay connected to the internet' and 'Enable turning on PS5 from network' are enabled."
+    },
+    "standby_timeout": {
+      "message": "The console did not enter rest mode in time."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "power_state": {
+        "name": "Power state",
+        "state": {
+          "on": "On",
+          "standby": "Rest mode",
+          "off": "Off"
+        }
+      }
+    },
+    "binary_sensor": {
+      "power": {
+        "name": "Power"
+      }
+    }
+  }
+}

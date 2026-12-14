@@ -1,0 +1,159 @@
+{
+  "config": {
+    "flow_title": "{name} ({host})",
+    "step": {
+      "user": {
+        "title": "PlayStation 5 (local)",
+        "description": "Deja ambos campos vacíos para buscar tu PS5 en esta red: Home Assistant pregunta a todas las consolas que estén en el mismo segmento de red (broadcast), así no tienes que escribir nada. O escribe la dirección IP exacta de tu PS5, **o bien** un rango de red para buscarla (por ejemplo `192.0.2.0/24`) si la consola está en otra VLAN. Llena como máximo uno de los dos campos. La consola debe estar encendida o en reposo y ser alcanzable desde Home Assistant (UDP 9302; el control completo también necesita TCP 9295).\n\nBuscar en un rango envía un paquete UDP pequeño a cada dirección del rango (hasta 1024 direcciones, solo redes privadas RFC 1918). Úsalo únicamente en tu propia red.",
+        "data": {
+          "host": "Dirección IP",
+          "subnet": "Rango de red a buscar (CIDR)"
+        },
+        "data_description": {
+          "host": "Déjalo vacío para buscar en esta red, o si buscas por rango.",
+          "subnet": "Déjalo vacío para buscar en esta red, o si conoces la dirección IP. Sirve cuando la consola está en otra VLAN."
+        }
+      },
+      "scan_results": {
+        "title": "Consolas encontradas",
+        "description": "Elige la consola que quieres configurar. Las que ya están configuradas no aparecen.",
+        "data": {
+          "console": "Consola"
+        }
+      },
+      "mode": {
+        "title": "¿Cómo quieres usar {name}?",
+        "description": "Leer el estado no necesita emparejar. Controlar la consola (encender, modo de reposo) sí necesita los pasos de emparejamiento. Puedes emparejar después con la opción *Reconfigurar* de la integración.",
+        "menu_options": {
+          "control": "Control completo (emparejar con la consola)",
+          "monitor": "Solo leer el estado (sin emparejar)"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Se encontró una PlayStation 5",
+        "description": "Se encontró una PS5 llamada **{name}** en {host}. ¿Quieres configurarla? Después eliges entre control completo (necesita el PIN de emparejamiento que muestra la consola) y solo estado (no necesita nada)."
+      },
+      "account": {
+        "title": "Cuenta de PlayStation Network",
+        "description": "El emparejamiento necesita el ID numérico de tu cuenta PSN. Se encontró en la integración PlayStation Network. Para usar otra cuenta, escribe su ID abajo.",
+        "data": {
+          "account": "Cuenta",
+          "account_id": "ID de otra cuenta (opcional)"
+        }
+      },
+      "account_manual": {
+        "title": "ID de la cuenta de PlayStation Network",
+        "description": "Escribe el ID numérico de tu cuenta PSN (no tu ID en línea). Consejo: configura primero la integración PlayStation Network y se encontrará sola.",
+        "data": {
+          "account_id": "ID de la cuenta"
+        }
+      },
+      "pair": {
+        "title": "Emparejar {name}",
+        "description": "En la consola ve a **Ajustes → Sistema → Uso a distancia → Vincular dispositivo** y deja esa pantalla abierta. Escribe el PIN de 8 dígitos que muestra. El PIN caduca a los 5 minutos aproximadamente.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Emparejar {name} de nuevo",
+        "description": "La consola ya no acepta a Home Assistant (se quitó el emparejamiento o se restableció la consola). Comprueba que **{host}** sea de verdad la dirección de tu consola y vuelve a emparejar con un PIN nuevo."
+      },
+      "reconfigure_menu": {
+        "title": "Reconfigurar la consola",
+        "menu_options": {
+          "reconfigure_address": "Cambiar la dirección de la consola",
+          "reconfigure_pair": "Emparejar ahora para encender y apagar"
+        }
+      },
+      "reconfigure_address": {
+        "title": "Cambiar la dirección de la consola",
+        "data": {
+          "host": "Dirección IP"
+        }
+      },
+      "reconfigure_pair": {
+        "title": "Emparejar {name}",
+        "description": "La consola debe estar encendida o en modo de reposo. Después elegirás la cuenta PSN y escribirás el PIN de **Ajustes → Sistema → Uso a distancia → Vincular dispositivo**. Las entidades que solo leen el estado se conservan."
+      }
+    },
+    "error": {
+      "cannot_connect": "La consola no responde. Revisa la IP, que esté encendida o en reposo y que el UDP 9302 esté permitido.",
+      "not_ps5": "Ese dispositivo respondió, pero no es una PS5.",
+      "invalid_account_id": "El ID de cuenta debe ser un número (no tu ID en línea).",
+      "invalid_pin": "El PIN debe tener exactamente 8 dígitos.",
+      "registration_failed": "La consola rechazó el emparejamiento. Revisa el PIN (caduca a los 5 minutos aproximadamente) y el ID de cuenta.",
+      "pair_not_ready": "No se pudo contactar el servicio de emparejamiento. Abre Ajustes → Sistema → Uso a distancia → Vincular dispositivo en la consola e inténtalo de nuevo.",
+      "wrong_device": "Esa dirección pertenece a otra consola.",
+      "unknown": "Error inesperado. Revisa el registro de Home Assistant.",
+      "invalid_host": "Escribe la dirección IPv4 de la consola (por ejemplo 192.0.2.50), no un nombre de host.",
+      "host_or_subnet": "Llena la dirección IP o el rango de red a buscar, pero no ambos. Deja ambos vacíos para buscar en esta red.",
+      "invalid_subnet": "Escribe un rango IPv4 privado de máximo 1024 direcciones, por ejemplo 192.0.2.0/24 (no uno público ni IPv6).",
+      "no_consoles_found": "Ninguna consola nueva respondió. Una búsqueda sin dirección solo ve tu mismo segmento de red: si la consola está en otra VLAN, escribe un rango de red (CIDR), por ejemplo 192.0.2.0/24. Revisa también que esté encendida o en reposo, que se permita UDP 9302 hacia ella y que no esté ya configurada."
+    },
+    "abort": {
+      "already_configured": "Esta consola ya está configurada.",
+      "already_in_progress": "Esta consola ya se está configurando.",
+      "cannot_connect": "La consola encontrada en la red no responde. Revisa que esté encendida o en reposo y que el UDP 9302 esté permitido.",
+      "not_ps5": "Se encontró un dispositivo Sony en la red, pero no es una PS5.",
+      "unknown": "Error inesperado al revisar el dispositivo encontrado. Revisa el registro de Home Assistant.",
+      "reauth_successful": "La consola se emparejó de nuevo.",
+      "reconfigure_successful": "Se actualizó la dirección de la consola.",
+      "wrong_device": "La consola en la dirección guardada no es la que se configuró.",
+      "reauth_not_needed": "Esta consola está en modo de solo lectura: no hay un emparejamiento que renovar.",
+      "paired": "La consola quedó emparejada. Ya puedes encenderla y apagarla.",
+      "dhcp_mismatch": "El anuncio de red no viene de la consola emparejada (otra dirección MAC), así que no se cambió la dirección guardada.",
+      "address_conflict": "Una consola sigue respondiendo en la dirección guardada, así que no se movió."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PlayStation 5 (local)",
+        "data": {
+          "scan_interval": "Intervalo de sondeo (segundos)"
+        },
+        "data_description": {
+          "scan_interval": "Cada cuánto se consulta el estado de la consola. Menos tiempo es más rápido pero envía más tráfico de red."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "console_busy": {
+      "message": "Otro dispositivo está usando Uso a distancia en la consola. Inténtalo cuando se desconecte."
+    },
+    "registration_revoked": {
+      "message": "La consola rechazó a Home Assistant. Empareja de nuevo desde la página de la integración."
+    },
+    "cannot_reach": {
+      "message": "No se pudo contactar la consola: {detail}"
+    },
+    "command_failed": {
+      "message": "Falló el comando a la consola: {detail}"
+    },
+    "wake_timeout": {
+      "message": "La consola no se encendió a tiempo. Revisa que 'Permanecer conectado a Internet' y 'Permitir encender la PS5 desde la red' estén activados."
+    },
+    "standby_timeout": {
+      "message": "La consola no entró en reposo a tiempo."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "power_state": {
+        "name": "Estado de energía",
+        "state": {
+          "on": "Encendida",
+          "standby": "En reposo",
+          "off": "Apagada"
+        }
+      }
+    },
+    "binary_sensor": {
+      "power": {
+        "name": "Encendida"
+      }
+    }
+  }
+}
