@@ -8,6 +8,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import CONF_HOST_ID, CONF_REGISTRATION, DOMAIN
 from .coordinator import Ps5ConfigEntry, Ps5Coordinator
 
+_MANUFACTURER = "Sony Interactive Entertainment"
+_MODEL = "PlayStation 5"
+
 
 class Ps5Entity(CoordinatorEntity[Ps5Coordinator]):
     """Entities of one console share a device and the coordinator.
@@ -30,11 +33,23 @@ class Ps5Entity(CoordinatorEntity[Ps5Coordinator]):
         connections = set()
         if mac := registration.get("mac"):
             connections.add((CONNECTION_NETWORK_MAC, format_mac(mac)))
+        identifiers = {(DOMAIN, self._console_id)}
+        name = info.host_name if info and info.host_name else self._entry.title
+        if info and info.system_version:
+            return DeviceInfo(
+                identifiers=identifiers,
+                connections=connections,
+                manufacturer=_MANUFACTURER,
+                model=_MODEL,
+                name=name,
+                sw_version=info.system_version,
+            )
+        # Firmware unknown (HA started while the console is off): leave it out, because an
+        # explicit None would wipe the version stored on the device.
         return DeviceInfo(
-            identifiers={(DOMAIN, self._console_id)},
+            identifiers=identifiers,
             connections=connections,
-            manufacturer="Sony Interactive Entertainment",
-            model="PlayStation 5",
-            name=(info.host_name if info and info.host_name else self._entry.title),
-            sw_version=info.system_version if info else None,
+            manufacturer=_MANUFACTURER,
+            model=_MODEL,
+            name=name,
         )

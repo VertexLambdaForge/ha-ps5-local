@@ -19,7 +19,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.ps5_local.const import CONF_HOST_ID, CONF_REGISTRATION, DOMAIN
 from custom_components.ps5_local.ps5local import HostState, Ps5ConnectionError, Registration
 
-from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, FakeClient, status
+from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, FakeClient, fake_setup, status
 
 COMPONENT = Path(__file__).resolve().parents[2] / "custom_components" / "ps5_local"
 SEARCH = "custom_components.ps5_local.config_flow.async_search"
@@ -123,7 +123,7 @@ async def test_discovery_confirm_and_full_pairing(hass: HomeAssistant) -> None:
     assert result["step_id"] == "pair"
 
     register = AsyncMock(return_value=NEW_REGISTRATION)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )
@@ -235,7 +235,7 @@ async def test_ignored_console_is_not_offered_again(hass: HomeAssistant) -> None
     assert entry.source == config_entries.SOURCE_IGNORE
 
 
-async def test_known_console_with_a_new_address_is_updated_and_reloaded(
+async def test_known_console_with_a_new_address_is_moved_only_after_confirmation(
     hass: HomeAssistant, setup_entry: Any, client: FakeClient
 ) -> None:
     entry = await setup_entry()
@@ -246,13 +246,40 @@ async def test_known_console_with_a_new_address_is_updated_and_reloaded(
     result = await _discover_moved(hass, info, old_host=HOST)  # the old address went silent
     await hass.async_block_till_done()
 
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+    # A discovery card asks; nothing moved yet.
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "address_change"
+    assert result["description_placeholders"] == {
+        "name": "TEST-PS5",
+        "old_host": HOST,
+        "host": "192.0.2.77",
+    }
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    assert flow["context"]["title_placeholders"] == {"name": "TEST-PS5", "host": "192.0.2.77"}
+    assert entry.data[CONF_HOST] == HOST and client.host == HOST
+
+    with patch(SEARCH, AsyncMock(return_value=status(HostState.STANDBY))):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "address_updated"
     assert entry.data[CONF_HOST] == "192.0.2.77"
     assert entry.data[CONF_REGISTRATION] == REGISTRATION  # pairing untouched
     assert entry.state is config_entries.ConfigEntryState.LOADED
     assert entry.runtime_data is not first_runtime  # reloaded
     assert client.host == "192.0.2.77"  # and the new client talks to the new address
     assert hass.config_entries.flow.async_progress_by_handler(DOMAIN) == []
+
+
+async def test_address_change_is_refused_if_another_console_answers_at_confirmation(
+    hass: HomeAssistant, setup_entry: Any, client: FakeClient
+) -> None:
+    entry = await setup_entry()
+    info = DhcpServiceInfo(ip="192.0.2.77", hostname="ps5-aabbcc", macaddress="aabbccddeeff")
+    result = await _discover_moved(hass, info, old_host=HOST)
+    with patch(SEARCH, AsyncMock(return_value=status(host_id="111111111111"))):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "wrong_device"
+    assert entry.data[CONF_HOST] == HOST
 
 
 async def test_known_console_at_the_same_address_is_not_reloaded(
@@ -275,8 +302,19 @@ def test_discovery_strings_exist(language: str) -> None:
     confirm = config["step"]["discovery_confirm"]
     assert "{name}" in confirm["description"] and "{host}" in confirm["description"]
     assert confirm["title"]
-    for reason in ("already_configured", "already_in_progress", "cannot_connect", "not_ps5"):
+    for reason in (
+        "already_configured",
+        "already_in_progress",
+        "cannot_connect",
+        "not_ps5",
+        "address_updated",
+        "address_conflict",
+        "wrong_device",
+    ):
         assert config["abort"][reason], reason
+    change = config["step"]["address_change"]
+    for placeholder in ("{name}", "{host}", "{old_host}"):
+        assert placeholder in change["description"]
     assert config["abort"]["unknown"]
     assert "{name}" in config["flow_title"]
 
@@ -286,7 +324,7 @@ async def test_discovery_can_be_added_as_read_only(hass: HomeAssistant) -> None:
     result = await _discover(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     register = AsyncMock(return_value=NEW_REGISTRATION)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"next_step_id": "monitor"}
         )
@@ -309,7 +347,7 @@ async def test_manual_add_is_not_blocked_by_an_unattended_discovery(hass: HomeAs
         )
     assert result["type"] is FlowResultType.MENU and result["step_id"] == "mode"
 
-    with patch(SETUP, return_value=True):
+    with patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"next_step_id": "monitor"}
         )
@@ -321,15 +359,59 @@ async def test_manual_add_is_not_blocked_by_an_unattended_discovery(hass: HomeAs
 # --- a spoofed announcement must not hijack a paired console (SEC-01) --------------------------
 
 
-async def test_dhcp_with_another_mac_does_not_move_a_paired_console(
-    hass: HomeAssistant, setup_entry: Any, client: FakeClient
+@pytest.mark.parametrize("mode", ["full", "monitor"])
+async def test_spoofed_announcement_never_moves_a_console_by_itself(
+    hass: HomeAssistant, client: FakeClient, mode: str
 ) -> None:
-    entry = await setup_entry()
-    spoof = DhcpServiceInfo(ip="192.0.2.99", hostname="ps5-evil", macaddress="020000000001")
+    """MAC = host-id is public, and monitor entries have no MAC: only the user can move it."""
+    data: dict[str, Any] = {CONF_HOST: HOST, CONF_HOST_ID: HOST_ID}
+    data.update({"mode": "monitor"} if mode == "monitor" else {CONF_REGISTRATION: REGISTRATION})
+    entry = MockConfigEntry(domain=DOMAIN, title="TEST-PS5", unique_id=HOST_ID, data=data)
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # The attacker copies the host-id (and so the MAC) and answers while the console is silent.
+    spoof = DhcpServiceInfo(ip="192.0.2.99", hostname="ps5-aabbcc", macaddress="aabbccddeeff")
     result = await _discover_moved(hass, spoof, old_host=HOST)
     await hass.async_block_till_done()
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "dhcp_mismatch"
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "address_change"
     assert entry.data[CONF_HOST] == HOST and client.host == HOST  # nothing was redirected
+
+
+async def test_lowercase_host_id_is_still_the_known_console(
+    hass: HomeAssistant, setup_entry: Any, client: FakeClient
+) -> None:
+    """Same console, other spelling: never a second entry or a "new console" card."""
+    entry = await setup_entry()
+    info = DhcpServiceInfo(ip="192.0.2.66", hostname="ps5-aabbcc", macaddress="aabbccddeeff")
+
+    async def search(host: str, **_: Any) -> Any:
+        return (
+            status(HostState.STANDBY, host_id=HOST_ID.lower())
+            if host == info.ip
+            else status(HostState.OFF)
+        )
+
+    with patch(SEARCH, search):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_DHCP}, data=info
+        )
+    assert result["step_id"] == "address_change"  # recognised as the configured console
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+    assert entry.data[CONF_HOST] == HOST
+
+
+async def test_console_names_cannot_add_markdown_to_the_card(hass: HomeAssistant) -> None:
+    name = "![](http://203.0.113.9/b.png)[Pair here](https://example.invalid/p)"
+    result = await _discover(hass, found=status(HostState.STANDBY, host_name=name))
+    shown = result["description_placeholders"]["name"]
+    assert "](" not in shown and "![" not in shown  # every bracket is escaped
+    assert shown == (
+        "\\!\\[\\]\\(http://203.0.113.9/b.png\\)\\[Pair here\\]\\(https://example.invalid/p\\)"
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["description_placeholders"]["name"] == shown  # the mode menu too
 
 
 async def test_dhcp_does_not_move_a_console_that_still_answers_at_its_address(

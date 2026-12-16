@@ -1,0 +1,4 @@
+# CI lint job (and local `scripts/test.sh`). Pinned; Dependabot proposes updates.
+ruff==0.17.6
+mypy==2.4.1
+cryptography==51.0.1

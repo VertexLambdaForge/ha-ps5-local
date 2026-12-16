@@ -26,7 +26,7 @@ from custom_components.ps5_local.ps5local import (
     Registration,
 )
 
-from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, status
+from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, fake_setup, status
 
 SEARCH = "custom_components.ps5_local.config_flow.async_search"
 REGISTER = "custom_components.ps5_local.config_flow.async_register"
@@ -74,7 +74,7 @@ async def test_full_flow_with_manual_account(hass: HomeAssistant) -> None:
     assert result["step_id"] == "pair"
 
     register = AsyncMock(return_value=NEW_REGISTRATION)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "1234 5678"}
         )
@@ -102,7 +102,7 @@ async def test_psn_account_is_found_and_selected(hass: HomeAssistant, fake_psn_i
     )
     assert result["step_id"] == "pair"
     register = AsyncMock(return_value=NEW_REGISTRATION)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )
@@ -130,7 +130,7 @@ async def test_typed_account_id_overrides_the_selection(
     )
     assert result["step_id"] == "pair"
     register = AsyncMock(return_value=NEW_REGISTRATION)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         await hass.config_entries.flow.async_configure(result["flow_id"], {"pin": "12345678"})
     register.assert_awaited_once_with(HOST, "12345678", "77")
 
@@ -197,20 +197,34 @@ async def test_pair_errors_then_success(hass: HomeAssistant, exc, error) -> None
             result["flow_id"], {"pin": "12345678"}
         )
     assert result["step_id"] == "pair" and result["errors"] == {"base": error}
-    with patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)), patch(SETUP, return_value=True):
+    with (
+        patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)),
+        patch(SETUP, side_effect=fake_setup),
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-async def test_already_configured_updates_the_host(
+async def test_typing_a_new_address_for_a_configured_console_updates_it(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     entry.add_to_hass(hass)
-    result = await _submit_host(hass, (await _start(hass))["flow_id"], host="192.0.2.99")
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+    with patch(SETUP, side_effect=fake_setup):
+        result = await _submit_host(hass, (await _start(hass))["flow_id"], host="192.0.2.99")
+        await hass.async_block_till_done()
+    # The user is told the address changed, instead of a bare "already configured".
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "address_updated"
     assert entry.data[CONF_HOST] == "192.0.2.99"
+
+
+async def test_typing_the_same_address_of_a_configured_console_aborts(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    entry.add_to_hass(hass)
+    result = await _submit_host(hass, (await _start(hass))["flow_id"], host=HOST)
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
 
 
 # --- reauth ----------------------------------------------------------------------------------
@@ -222,13 +236,19 @@ async def test_reauth_pairs_again_and_keeps_the_entry(
     entry.add_to_hass(hass)
     result = await entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    # flow_title is "{name} ({host})": without host the frontend shows a translation error.
+    assert flow["context"]["title_placeholders"] == {"name": "TEST-PS5", "host": HOST}
     with patch(SEARCH, AsyncMock(return_value=status())):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "account_manual"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"account_id": ACCOUNT_ID}
     )
-    with patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)), patch(SETUP, return_value=True):
+    with (
+        patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)),
+        patch(SETUP, side_effect=fake_setup),
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )
@@ -263,7 +283,7 @@ async def test_reauth_with_unreachable_console_shows_an_error(
 async def test_reconfigure_changes_the_host(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     result = await entry.start_reconfigure_flow(hass)
-    with patch(SEARCH, AsyncMock(return_value=status())), patch(SETUP, return_value=True):
+    with patch(SEARCH, AsyncMock(return_value=status())), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_HOST: "192.0.2.60"}
         )
@@ -334,7 +354,10 @@ async def test_host_is_normalized_and_stored(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"account_id": ACCOUNT_ID}
     )
-    with patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)), patch(SETUP, return_value=True):
+    with (
+        patch(REGISTER, AsyncMock(return_value=NEW_REGISTRATION)),
+        patch(SETUP, side_effect=fake_setup),
+    ):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )

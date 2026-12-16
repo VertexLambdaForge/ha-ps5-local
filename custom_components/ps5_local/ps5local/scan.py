@@ -157,8 +157,8 @@ async def async_scan_subnet(
     parameters, and :class:`Ps5ConnectionError` if the socket cannot be opened.
     """
     network = parse_scan_network(cidr)
-    if not (math.isfinite(rate) and rate > 0 and math.isfinite(timeout) and timeout >= 0):
-        raise Ps5ScanRangeError("rate must be positive and timeout must not be negative")
+    if not (math.isfinite(rate) and rate >= 1 and math.isfinite(timeout) and timeout >= 0):
+        raise Ps5ScanRangeError("rate must be at least 1 packet/s and timeout must not be negative")
     addresses = [str(ip) for ip in network.hosts()]
     collector = _Collector(frozenset(addresses))
     loop = asyncio.get_running_loop()

@@ -19,7 +19,7 @@ from custom_components.ps5_local.ps5local import (
     Registration,
 )
 
-from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, status
+from .conftest import ACCOUNT_ID, HOST, HOST_ID, REGISTRATION, fake_setup, status
 
 SCAN = "custom_components.ps5_local.config_flow.async_scan_subnet"
 SEARCH = "custom_components.ps5_local.config_flow.async_search"
@@ -84,7 +84,7 @@ async def test_subnet_scan_pick_console_and_pair(hass: HomeAssistant) -> None:
 
     new_registration = Registration.from_dict({**REGISTRATION, "rp_key": "cd" * 16})
     register = AsyncMock(return_value=new_registration)
-    with patch(REGISTER, register), patch(SETUP, return_value=True):
+    with patch(REGISTER, register), patch(SETUP, side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"pin": "12345678"}
         )
@@ -189,7 +189,7 @@ async def test_scanned_console_can_be_added_read_only(hass: HomeAssistant) -> No
         )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"console": HOST})
     assert result["step_id"] == "mode"
-    with patch("custom_components.ps5_local.async_setup_entry", return_value=True):
+    with patch("custom_components.ps5_local.async_setup_entry", side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"next_step_id": "monitor"}
         )

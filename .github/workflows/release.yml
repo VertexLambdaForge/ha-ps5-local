@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # to check that the tagged commit is on main
 
       - name: The tag matches the version in the manifest
         run: |
@@ -35,13 +36,18 @@ jobs:
       - name: The bundled library is in sync
         run: python3 scripts/sync_lib.py --check
 
-      - name: The tagged commit passed the Validate workflow
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: The tagged commit passed the Validate workflow on main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          result="$(gh run list --workflow Validate --commit "$GITHUB_SHA" --json conclusion --jq '.[0].conclusion')"
-          if [ "$result" != "success" ]; then
-            echo "Validate on $GITHUB_SHA is '$result', not 'success'" >&2
+          # Only a push run on main counts (not a pull request, a manual run or another branch).
+          runs="$(gh run list --workflow Validate --commit "$GITHUB_SHA" --branch main --event push \
+            --status success --json databaseId --jq length)"
+          if [ "${runs:-0}" -lt 1 ]; then
+            echo "no successful Validate push run on main for $GITHUB_SHA" >&2
             exit 1
           fi
 
@@ -59,5 +65,8 @@ jobs:
         run: |
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" ps5_local.zip \
+          # Draft first, with the zip, then publish: releases are immutable once published, so the
+          # asset must be attached before that. HACS installs this zip (hacs.json: zip_release).
+          gh release create "$GITHUB_REF_NAME" ps5_local.zip --draft \
             --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag $flags
+          gh release edit "$GITHUB_REF_NAME" --draft=false

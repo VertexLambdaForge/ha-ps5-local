@@ -3,6 +3,9 @@ or ``discover`` (DDP broadcast in your own network segment).
 
 Secrets are never taken from argv (they would leak into shell history and ``ps``);
 the registration (a secret) is read from the ``PS5_REGISTRATION`` environment variable.
+
+Exit status: 0 success; 1 a negative answer (console off, nothing found, state not reached
+in time); 2 an error (bad arguments or environment, network or protocol failure).
 """
 
 from __future__ import annotations
@@ -11,12 +14,14 @@ import argparse
 import asyncio
 import getpass
 import json
+import math
 import os
 import sys
 
-from .ddp import async_search, async_wait_for_state, async_wake
+from .client import Ps5Client
+from .ddp import async_search, clean_text, format_credential
 from .errors import Ps5Error
-from .models import HostState, Registration
+from .models import HostState, HostStatus, Registration
 from .register import async_register
 from .scan import (
     DEFAULT_BROADCAST_TIMEOUT,
@@ -25,7 +30,24 @@ from .scan import (
     async_discover_broadcast,
     async_scan_subnet,
 )
-from .session import async_standby
+
+
+def _seconds(text: str) -> float:
+    """argparse type: a finite, non-negative number (``nan`` would make a wait loop endless)."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("must be a finite number, 0 or more")
+    return value
+
+
+def _rate(text: str) -> float:
+    value = _seconds(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1 packet per second")
+    return value
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -37,19 +59,19 @@ def _parser() -> argparse.ArgumentParser:
 
     wake = sub.add_parser("wake", help="wake the console (needs PS5_REGISTRATION in the env)")
     wake.add_argument("host")
-    wake.add_argument("--timeout", type=float, default=30.0)
+    wake.add_argument("--timeout", type=_seconds, default=45.0)
 
     standby = sub.add_parser("standby", help="put the console in standby (PS5_REGISTRATION)")
     standby.add_argument("host")
-    standby.add_argument("--timeout", type=float, default=30.0)
+    standby.add_argument("--timeout", type=_seconds, default=30.0)
 
     scan = sub.add_parser(
         "scan",
         help="find consoles in a private IPv4 range (max /22): one DDP packet per address",
     )
     scan.add_argument("cidr", help="for example 192.0.2.0/24; only scan your own network")
-    scan.add_argument("--timeout", type=float, default=DEFAULT_SCAN_TIMEOUT)
-    scan.add_argument("--rate", type=float, default=DEFAULT_SCAN_RATE, help="packets per second")
+    scan.add_argument("--timeout", type=_seconds, default=DEFAULT_SCAN_TIMEOUT)
+    scan.add_argument("--rate", type=_rate, default=DEFAULT_SCAN_RATE, help="packets per second")
 
     discover = sub.add_parser(
         "discover",
@@ -66,7 +88,7 @@ def _parser() -> argparse.ArgumentParser:
         default=["255.255.255.255"],
         help="broadcast addresses, for example 192.0.2.255 (one per interface)",
     )
-    discover.add_argument("--timeout", type=float, default=DEFAULT_BROADCAST_TIMEOUT)
+    discover.add_argument("--timeout", type=_seconds, default=DEFAULT_BROADCAST_TIMEOUT)
 
     register = sub.add_parser(
         "register",
@@ -82,10 +104,12 @@ def _load_registration() -> Registration | None:
         print("error: set PS5_REGISTRATION (the JSON printed by `register`)", file=sys.stderr)
         return None
     try:
-        return Registration.from_dict(json.loads(raw))
-    except (ValueError, KeyError):
+        registration = Registration.from_dict(json.loads(raw))
+        format_credential(registration.regist_key)
+    except (ValueError, KeyError, TypeError, AttributeError):
         print("error: PS5_REGISTRATION is not valid", file=sys.stderr)
         return None
+    return registration
 
 
 async def _status(host: str) -> int:
@@ -127,31 +151,24 @@ async def _discover(addresses: list[str], timeout: float) -> int:
     return 0 if consoles else 1
 
 
-async def _wake(host: str, timeout: float) -> int:
+async def _power(host: str, wanted: HostState, timeout: float) -> int:
+    """``wake`` and ``standby`` go through :class:`Ps5Client`, the same policy HA uses."""
     registration = _load_registration()
     if registration is None:
         return 2
-    await async_wake(host, registration.regist_key)
-    return await _wait(host, HostState.ON, timeout)
-
-
-async def _standby(host: str, timeout: float) -> int:
-    registration = _load_registration()
-    if registration is None:
-        return 2
-    await async_standby(host, registration)
-    return await _wait(host, HostState.STANDBY, timeout)
-
-
-async def _wait(host: str, wanted: HostState, timeout: float) -> int:
+    client = Ps5Client(host, registration)
     loop = asyncio.get_running_loop()
     start = loop.time()
-    status = await async_wait_for_state(host, wanted, timeout=timeout)
+    status: HostStatus
+    if wanted is HostState.ON:
+        status = await client.async_wake(timeout=timeout)
+    else:
+        status = await client.async_standby(timeout=timeout)
     elapsed = loop.time() - start
     if status.state is wanted:
         print(f"{wanted.value} after {elapsed:.1f} s")
         return 0
-    print(f"still {status.state.value} after {elapsed:.1f} s", file=sys.stderr)
+    print(f"{status.state.value} after {elapsed:.1f} s", file=sys.stderr)
     return 1
 
 
@@ -164,7 +181,7 @@ async def _register(host: str) -> int:
         return 2
     registration = await async_register(host, pin.strip(), account_id)
     print(json.dumps(registration.to_dict()))
-    print(f"registered with {registration.nickname or host}", file=sys.stderr)
+    print(f"registered with {clean_text(registration.nickname or '') or host}", file=sys.stderr)
     return 0
 
 
@@ -180,9 +197,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "register":
             return asyncio.run(_register(args.host))
         if args.command == "standby":
-            return asyncio.run(_standby(args.host, args.timeout))
-        return asyncio.run(_wake(args.host, args.timeout))
-    except Ps5Error as err:
+            return asyncio.run(_power(args.host, HostState.STANDBY, args.timeout))
+        return asyncio.run(_power(args.host, HostState.ON, args.timeout))
+    except (Ps5Error, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
 

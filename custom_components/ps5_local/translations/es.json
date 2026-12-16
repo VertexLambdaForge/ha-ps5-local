@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "PlayStation 5 (local)",
-        "description": "Deja ambos campos vacíos para buscar tu PS5 en esta red: Home Assistant pregunta a todas las consolas que estén en el mismo segmento de red (broadcast), así no tienes que escribir nada. O escribe la dirección IP exacta de tu PS5, **o bien** un rango de red para buscarla (por ejemplo `192.0.2.0/24`) si la consola está en otra VLAN. Llena como máximo uno de los dos campos. La consola debe estar encendida o en reposo y ser alcanzable desde Home Assistant (UDP 9302; el control completo también necesita TCP 9295).\n\nBuscar en un rango envía un paquete UDP pequeño a cada dirección del rango (hasta 1024 direcciones, solo redes privadas RFC 1918). Úsalo únicamente en tu propia red.",
+        "description": "Deja ambos campos vacíos para buscar tu PS5 en esta red: Home Assistant pregunta a todas las consolas que estén en el mismo segmento de red (broadcast), así no tienes que escribir nada. O escribe la dirección IP exacta de tu PS5, **o bien** un rango de red para buscarla (por ejemplo `192.0.2.0/24`) si la consola está en otra VLAN. Llena como máximo uno de los dos campos. La consola debe estar encendida o en reposo y ser alcanzable desde Home Assistant (UDP 9302; el control completo también necesita TCP 9295).\n\nBuscar en un rango envía un paquete UDP pequeño a cada dirección del rango (hasta 1024 direcciones, solo redes privadas). Úsalo únicamente en tu propia red.",
         "data": {
           "host": "Dirección IP",
           "subnet": "Rango de red a buscar (CIDR)"
@@ -33,6 +33,10 @@
         "title": "Se encontró una PlayStation 5",
         "description": "Se encontró una PS5 llamada **{name}** en {host}. ¿Quieres configurarla? Después eliges entre control completo (necesita el PIN de emparejamiento que muestra la consola) y solo estado (no necesita nada)."
       },
+      "address_change": {
+        "title": "¿Nueva dirección para {name}?",
+        "description": "Un equipo que dice ser **{name}** respondió en **{host}**, y la consola ya no responde en su dirección guardada ({old_host}).\n\nAntes de confirmar, comprueba en la propia consola (**Ajustes → Red → Estado de la conexión → Ver estado de la conexión**) que su dirección IP es **{host}**. Los anuncios de red no están autenticados: si no esperabas que la consola cambiara de dirección, no confirmes."
+      },
       "account": {
         "title": "Cuenta de PlayStation Network",
         "description": "El emparejamiento necesita el ID numérico de tu cuenta PSN. Se encontró en la integración PlayStation Network. Para usar otra cuenta, escribe su ID abajo.",
@@ -57,7 +61,7 @@
       },
       "reauth_confirm": {
         "title": "Emparejar {name} de nuevo",
-        "description": "La consola ya no acepta a Home Assistant (se quitó el emparejamiento o se restableció la consola). Comprueba que **{host}** sea de verdad la dirección de tu consola y vuelve a emparejar con un PIN nuevo."
+        "description": "La consola ya no acepta a Home Assistant (se quitó el emparejamiento o se restableció la consola). Comprueba que **{host}** sea de verdad la dirección de tu consola y vuelve a emparejar con un PIN nuevo. Si la consola tiene ahora otra dirección, cierra esto, usa **Reconfigurar** en la integración para cambiarla primero y luego vuelve aquí."
       },
       "reconfigure_menu": {
         "title": "Reconfigurar la consola",
@@ -102,8 +106,8 @@
       "wrong_device": "La consola en la dirección guardada no es la que se configuró.",
       "reauth_not_needed": "Esta consola está en modo de solo lectura: no hay un emparejamiento que renovar.",
       "paired": "La consola quedó emparejada. Ya puedes encenderla y apagarla.",
-      "dhcp_mismatch": "El anuncio de red no viene de la consola emparejada (otra dirección MAC), así que no se cambió la dirección guardada.",
-      "address_conflict": "Una consola sigue respondiendo en la dirección guardada, así que no se movió."
+      "address_conflict": "Una consola sigue respondiendo en la dirección guardada, así que no se movió.",
+      "address_updated": "Se actualizó la dirección de la consola."
     }
   },
   "options": {

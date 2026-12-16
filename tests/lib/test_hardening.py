@@ -93,6 +93,12 @@ BAD_RESPONSES = {
     "negative content-length": b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n",
     "content-length too large": b"HTTP/1.1 200 OK\r\nContent-Length: 99999999\r\n\r\n",
     "truncated body": b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort",
+    # int() refuses more than 4300 digits with ValueError, which is not a Ps5Error.
+    "content-length with 5000 digits": b"HTTP/1.1 200 OK\r\nContent-Length: "
+    + b"0" * 5000
+    + b"\r\n\r\n",
+    "status code with 5000 digits": b"HTTP/1.1 " + b"2" * 5000 + b" OK\r\n\r\n",
+    "four-digit status code": b"HTTP/1.1 2000 OK\r\n\r\n",
 }
 
 

@@ -16,6 +16,7 @@ import re
 
 from . import _http
 from .crypto import NONCE_LENGTH, RP_VERSION, CfbCodec, create_registration_codec, is_hex
+from .ddp import clean_text, format_credential, require_ipv4
 from .errors import Ps5ConnectionError, Ps5ProtocolError, Ps5RegistrationError
 from .models import Registration
 
@@ -23,7 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 
 REGISTER_PATH = "/sie/ps5/rp/sess/rgst"
 _CLIENT_TYPE = "dabfa2ec873de5839bee8d3f4c0239c4282c07c25c6077a2931afcf0adc0d34f"
-_PIN_RE = re.compile(r"^\d{8}$")
+_PIN_RE = re.compile(r"[0-9]{8}")
+_MAC_RE = re.compile(r"[0-9A-Fa-f]{2}(?:[:-]?[0-9A-Fa-f]{2}){5}")
 
 # Console reasons in the ``RP-Application-Reason`` header of a failed request.
 _REASONS = {
@@ -45,7 +47,8 @@ def account_id_to_base64(account_id: int | str) -> str:
         text = account_id.strip()
         if len(text) == 12 and text.endswith("="):
             try:
-                if len(base64.b64decode(text, validate=True)) == 8:
+                raw = base64.b64decode(text, validate=True)
+                if len(raw) == 8 and raw != bytes(8):
                     return text
             except ValueError:
                 pass
@@ -53,7 +56,7 @@ def account_id_to_base64(account_id: int | str) -> str:
         if re.fullmatch(r"[0-9]+", text) is None:
             raise ValueError("account ID must be numeric or 12-char base64")
         account_id = int(text)
-    if not 0 < account_id < 2**64:
+    if isinstance(account_id, bool) or not 0 < account_id < 2**64:
         raise ValueError("account ID out of range")
     return base64.b64encode(account_id.to_bytes(8, "little")).decode()
 
@@ -129,7 +132,8 @@ async def async_register(
     ``local_port`` is the UDP port the probe is sent from (the console expects 9295).
     ``nonce`` is for tests only.
     """
-    if not _PIN_RE.match(pin):
+    require_ipv4(host)
+    if not isinstance(pin, str) or _PIN_RE.fullmatch(pin) is None:
         raise Ps5RegistrationError("the PIN must be exactly 8 digits")
     try:
         account_b64 = account_id_to_base64(account_id)
@@ -163,11 +167,22 @@ def _registration_from_fields(fields: dict[str, str]) -> Registration:
     rp_key = fields.get("RP-Key")
     if not regist_key or not rp_key:
         raise Ps5RegistrationError("the console's answer has no registration keys (wrong PIN?)")
-    if len(rp_key) != 2 * NONCE_LENGTH or not is_hex(rp_key) or not is_hex(regist_key):
+    if (
+        len(rp_key) != 2 * NONCE_LENGTH
+        or not is_hex(rp_key)
+        or not is_hex(regist_key)
+        or len(regist_key) > 2 * NONCE_LENGTH  # the session handshake takes at most 16 bytes
+    ):
         raise Ps5ProtocolError("the console returned malformed keys")
+    try:
+        format_credential(regist_key)  # what WAKEUP needs: refuse a key that cannot wake
+    except ValueError as err:
+        raise Ps5ProtocolError("the console returned malformed keys") from err
+    # Text from the console: it ends up in titles, logs and the terminal.
+    mac = fields.get("PS5-Mac")
     return Registration(
         regist_key=regist_key,
         rp_key=rp_key,
-        mac=fields.get("PS5-Mac"),
-        nickname=fields.get("PS5-Nickname"),
+        mac=mac if mac is not None and _MAC_RE.fullmatch(mac) else None,
+        nickname=clean_text(fields.get("PS5-Nickname") or "") or None,
     )

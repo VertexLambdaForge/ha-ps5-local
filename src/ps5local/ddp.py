@@ -11,7 +11,9 @@ known IP, so it works across VLANs without broadcast.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import math
 import re
 import unicodedata
 
@@ -26,9 +28,34 @@ DDP_VERSION = "00030010"  # PS5
 DEFAULT_TIMEOUT = 2.0
 
 _DIGITS = re.compile(r"[0-9]+")
+_HEX = re.compile(r"[0-9A-Fa-f]+")
+# A real DDP answer is about 300 bytes; anything much bigger is not a console and is dropped
+# before parsing, so a flood of large datagrams costs the event loop almost nothing.
+MAX_DATAGRAM_BYTES = 4096
 _STATUS_LINE = re.compile(r"^HTTP/1\.1 (?P<code>[0-9]{3})(?: (?P<text>.*))?$")
 _CODE_ON = 200
 _CODE_STANDBY = 620
+
+
+def require_ipv4(host: str) -> str:
+    """Return ``host`` if it is a canonical IPv4 address, else raise :class:`Ps5ConnectionError`.
+
+    The protocol helpers match answers by source address, so a hostname or a non-canonical
+    address would make a console that does answer look silent (``OFF``).
+    """
+    try:
+        if str(ipaddress.IPv4Address(host)) == host:
+            return host
+    except ValueError:
+        pass
+    raise Ps5ConnectionError("the console address must be an IPv4 address such as 192.0.2.10")
+
+
+def check_timeout(timeout: float) -> float:
+    """Reject timeouts that would make a polling loop run forever (``nan``, ``inf``, < 0)."""
+    if not math.isfinite(timeout) or timeout < 0:
+        raise ValueError("timeout must be a finite number of seconds, 0 or more")
+    return timeout
 
 
 def build_search() -> bytes:
@@ -47,9 +74,11 @@ def format_credential(regist_key: str) -> str:
         raise ValueError("registration key has an unexpected format")
     try:
         inner = bytes.fromhex(key).rstrip(b"\x00").decode("ascii")
-        return str(int(inner, 16))
     except (ValueError, UnicodeDecodeError) as err:
         raise ValueError("registration key has an unexpected format") from err
+    if _HEX.fullmatch(inner) is None:
+        raise ValueError("registration key has an unexpected format")
+    return str(int(inner, 16))
 
 
 def build_wakeup(credential: str) -> bytes:
@@ -67,23 +96,26 @@ def build_wakeup(credential: str) -> bytes:
     ).encode()
 
 
-_HOST_ID = re.compile(r"[0-9A-Fa-f]{1,32}")
+_HOST_ID = re.compile(r"[0-9A-F]{1,32}")
 _VERSION = re.compile(r"[0-9]{1,16}")
 _MAX_RAW_VALUE = 256
 _MAX_RAW_KEYS = 32
+_JOINERS = frozenset("\u200c\u200d")
 
 
 def clean_text(value: str, limit: int = 64) -> str:
     """Make a string from the network safe to show and log.
 
-    Drops control, format (bidi overrides, zero-width) and line/paragraph separator characters
-    and cuts the result to ``limit``. It does NOT escape markdown: callers that render the
-    text as markdown must treat it as untrusted.
+    Drops control and format characters (bidi overrides, invisible tags) and line/paragraph
+    separators, and cuts the result to ``limit``. Zero-width (non-)joiners are kept: Persian
+    and Indic names and composed emoji need them, and they cannot reorder text. It does NOT
+    escape markdown: callers that render the text as markdown must escape it.
     """
     kept = "".join(
         ch
-        for ch in value
-        if unicodedata.category(ch)[0] != "C" and unicodedata.category(ch) not in ("Zl", "Zp")
+        for ch in value[: limit * 4]  # bound the work on hostile input before the slow part
+        if ch in _JOINERS
+        or (unicodedata.category(ch)[0] != "C" and unicodedata.category(ch) not in ("Zl", "Zp"))
     )
     return kept.strip()[:limit]
 
@@ -97,6 +129,8 @@ def parse_response(data: bytes) -> HostStatus:
 
     Raises :class:`Ps5ProtocolError` if the payload is not a DDP response.
     """
+    if len(data) > MAX_DATAGRAM_BYTES:
+        raise Ps5ProtocolError("DDP response is too large")
     try:
         text = data.decode("utf-8", errors="strict")
     except UnicodeDecodeError as err:
@@ -127,6 +161,11 @@ def parse_response(data: bytes) -> HostStatus:
     def matching(name: str, pattern: re.Pattern[str]) -> str | None:
         value = headers.get(name)
         return value if value is not None and pattern.fullmatch(value) else None
+
+    # One spelling everywhere: callers compare it with stored IDs and use it as a unique ID.
+    host_id = headers.get("host-id")
+    if host_id is not None:
+        headers["host-id"] = host_id.upper()
 
     port = headers.get("host-request-port")
     return HostStatus(
@@ -171,8 +210,10 @@ async def async_search(
 
     Returns ``HostStatus`` with state ``OFF`` if the console does not answer within
     ``timeout``. Raises :class:`Ps5ConnectionError` on socket errors and
-    :class:`Ps5ProtocolError` on garbage replies.
+    :class:`Ps5ProtocolError` on garbage replies. ``host`` must be an IPv4 address.
     """
+    require_ipv4(host)
+    check_timeout(timeout)
     loop = asyncio.get_running_loop()
     try:
         transport, protocol = await loop.create_datagram_endpoint(
@@ -198,6 +239,7 @@ async def async_search(
 
 async def async_wake(host: str, regist_key: str, *, port: int = DDP_PORT) -> None:
     """Send a WAKEUP message. Fire-and-forget: poll :func:`async_search` afterwards."""
+    require_ipv4(host)
     credential = format_credential(regist_key)
     loop = asyncio.get_running_loop()
     try:
@@ -224,20 +266,32 @@ async def async_wait_for_state(
 ) -> HostStatus:
     """Poll DDP until the console reaches ``wanted`` or ``timeout`` elapses.
 
-    Returns the last status seen (check ``.state`` to know whether it succeeded).
+    Returns the last status seen (check ``.state`` to know whether it succeeded). The call
+    ends at ``timeout``: each query and pause is cut to the time left.
     """
+    require_ipv4(host)
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + check_timeout(timeout)
     status = HostStatus.off()
     while True:
-        try:
-            status = await async_search(host, port=port)
-        except Ps5ProtocolError as err:
-            _LOGGER.debug("transient DDP parse error while waiting: %s", err)
-            status = HostStatus.off()
-        if status.state is wanted or loop.time() >= deadline:
+        status = await _poll(host, port, deadline - loop.time())
+        remaining = deadline - loop.time()
+        if status.state is wanted or remaining <= 0:
             return status
-        await asyncio.sleep(interval)
+        await asyncio.sleep(min(interval, remaining))
+
+
+async def _poll(host: str, port: int, remaining: float) -> HostStatus:
+    """One status query inside a waiting loop: transient failures count as no answer."""
+    try:
+        return await async_search(
+            host, port=port, timeout=min(DEFAULT_TIMEOUT, max(0.1, remaining))
+        )
+    except (Ps5ProtocolError, Ps5ConnectionError) as err:
+        # A stray datagram, or the network briefly unreachable while an interface or route is
+        # renewed: neither means the command failed, so keep waiting.
+        _LOGGER.debug("transient DDP error while waiting: %s", err)
+        return HostStatus.off()
 
 
 async def async_wake_and_wait(
@@ -252,21 +306,24 @@ async def async_wake_and_wait(
     """Wake the console and wait until it is on, re-sending WAKEUP while it is not.
 
     The console can ignore a WAKEUP sent right after entering standby, so the message is
-    repeated every ``resend_interval`` seconds. Returns the last status seen.
+    repeated every ``resend_interval`` seconds. Returns the last status seen. The call ends
+    at ``timeout``. Raises :class:`ValueError` if ``regist_key`` cannot be used.
     """
+    require_ipv4(host)
+    format_credential(regist_key)  # fail before the loop, not inside it
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + check_timeout(timeout)
     next_wake = loop.time()
     status = HostStatus.off()
     while True:
         if loop.time() >= next_wake:
-            await async_wake(host, regist_key, port=port)
+            try:
+                await async_wake(host, regist_key, port=port)
+            except Ps5ConnectionError as err:
+                _LOGGER.debug("could not send WAKEUP, retrying: %s", err)
             next_wake = loop.time() + resend_interval
-        try:
-            status = await async_search(host, port=port)
-        except Ps5ProtocolError as err:
-            _LOGGER.debug("transient DDP parse error while waiting: %s", err)
-            status = HostStatus.off()
-        if status.state is HostState.ON or loop.time() >= deadline:
+        status = await _poll(host, port, deadline - loop.time())
+        remaining = deadline - loop.time()
+        if status.state is HostState.ON or remaining <= 0:
             return status
-        await asyncio.sleep(poll_interval)
+        await asyncio.sleep(min(poll_interval, remaining))

@@ -11,6 +11,7 @@ from typing import Any
 import probatio as vol
 from homeassistant.components.network import async_get_ipv4_broadcast_addresses
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     SOURCE_REAUTH,
     SOURCE_RECONFIGURE,
     ConfigEntry,
@@ -20,7 +21,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_HOST
 from homeassistant.core import callback
-from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -65,6 +65,22 @@ from .psn_account import PSN_DOMAIN, find_psn_accounts, normalize_account_id
 _LOGGER = logging.getLogger(__name__)
 
 _PIN_RE = re.compile(r"[0-9]{8}")
+# Characters that make markdown (links, images, emphasis, code, HTML, tables) in a description.
+_MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#|!~])")
+
+
+def md_safe(text: str) -> str:
+    """Escape a console-supplied name for a step description, which HA renders as markdown.
+
+    DHCP and DDP are unauthenticated, so any device on the network can pick the name shown on
+    a discovery card: without this it could add links, images or fake text to it.
+    """
+    return _MARKDOWN.sub(r"\\\1", text)
+
+
+def _same_console(a: str | None, b: str | None) -> bool:
+    """Compare host IDs (the console reports hex; older entries may differ in case)."""
+    return bool(a) and bool(b) and str(a).upper() == str(b).upper()
 
 
 def normalize_host(value: str) -> str | None:
@@ -98,6 +114,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._name: str = "PS5"
         self._account_id: str = ""
         self._scan_results: dict[str, DiscoveredConsole] = {}
+        self._old_host: str = ""
 
     # --- helpers ---------------------------------------------------------------------------
 
@@ -157,16 +174,27 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _continue_setup(self, host: str, status: HostStatus) -> ConfigFlowResult:
         """Common continuation once a PS5 was found at ``host`` (typed or picked from a scan).
 
-        Fixes the unique ID (aborting if already configured, which also refreshes the address
-        of a known console) and the console details, then goes to the mode menu. Every way of
-        finding a console that is not DHCP discovery ends here.
+        Fixes the unique ID and the console details, then goes to the mode menu. A console that
+        is already configured is not set up twice: if the user typed a new address for it, the
+        entry takes that address and the user is told so. Every way of finding a console that
+        is not DHCP discovery ends here.
         """
         assert status.host_id is not None
         # raise_on_progress=False: a discovery card left unattended (or a forgotten flow) must
         # not make a manual add abort with `already_in_progress`; HA closes the stale flow.
-        await self.async_set_unique_id(status.host_id, raise_on_progress=False)
-        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-        self._host, self._host_id = host, status.host_id
+        host_id = status.host_id.upper()
+        await self.async_set_unique_id(host_id, raise_on_progress=False)
+        known = self._known_entry(host_id)
+        if (
+            known is not None
+            and known.source != SOURCE_IGNORE
+            and known.data.get(CONF_HOST) != host
+        ):
+            return self.async_update_reload_and_abort(
+                known, data_updates={CONF_HOST: host}, reason="address_updated"
+            )
+        self._abort_if_unique_id_configured()
+        self._host, self._host_id = host, host_id
         self._name = status.host_name or "PS5"
         return await self.async_step_mode()
 
@@ -175,7 +203,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(
             step_id="mode",
             menu_options=["control", "monitor"],
-            description_placeholders={"name": self._name},
+            description_placeholders={"name": md_safe(self._name)},
         )
 
     async def async_step_control(
@@ -207,46 +235,67 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error or "unknown")
         assert status.host_id is not None
         # Also covers an already running discovery of the same console (already_in_progress)
-        # and one the user ignored (already_configured). A known console that moved gets its
-        # address updated and is reloaded.
-        await self.async_set_unique_id(status.host_id)
-        if (known := self._known_entry(status.host_id)) is not None:
-            if (
-                reason := await self._refuse_address_change(known, host, discovery_info)
-            ) is not None:
-                return self.async_abort(reason=reason)
-        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-        self._host, self._host_id = host, status.host_id
+        # and one the user ignored (already_configured).
+        host_id = status.host_id.upper()
+        await self.async_set_unique_id(host_id)
+        known = self._known_entry(host_id)
+        if known is not None and known.source != SOURCE_IGNORE:
+            return await self._offer_address_change(known, host)
+        self._abort_if_unique_id_configured()
+        self._host, self._host_id = host, host_id
         self._name = status.host_name or "PS5"
         self.context["title_placeholders"] = {"name": self._name, "host": host}
         return await self.async_step_discovery_confirm()
 
     def _known_entry(self, host_id: str) -> ConfigEntry | None:
-        return self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, host_id)
+        return self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, host_id.upper())
 
-    async def _refuse_address_change(
-        self, entry: ConfigEntry, new_host: str, info: DhcpServiceInfo
-    ) -> str | None:
-        """Decide whether a DHCP announcement may move a configured console to ``new_host``.
+    async def _offer_address_change(self, entry: ConfigEntry, new_host: str) -> ConfigFlowResult:
+        """A configured console seems to have a new address: ask, never move it silently.
 
-        DHCP and DDP are unauthenticated: anyone on the segment can announce a Sony hostname and
-        answer DDP with the console's ``host-id``. Moving a paired console to such an address
-        would hand it the pairing keys on the next command, so the move only happens when the
-        DHCP MAC equals the one the console reported when it was paired and the old address no
-        longer answers as this console. Returns an abort reason, or ``None`` to allow the update.
+        DHCP and DDP are unauthenticated: any device on the segment can announce a Sony hostname
+        and answer DDP with the console's ``host-id`` (which is also its MAC address, so a MAC
+        check proves nothing). Moving a paired console to such an address would hand that device
+        the pairing keys on the next command, and the PIN on the next pairing. So the entry only
+        moves when the user confirms it on a discovery card, after checking the console's own
+        network settings.
         """
         old_host = entry.data.get(CONF_HOST)
         if old_host == new_host:
-            return None
-        stored_mac = (entry.data.get(CONF_REGISTRATION) or {}).get("mac")
-        if stored_mac and format_mac(info.macaddress) != format_mac(stored_mac):
-            _LOGGER.warning("ignoring a DHCP announcement whose MAC is not the paired console's")
-            return "dhcp_mismatch"
+            return self.async_abort(reason="already_configured")
         if old_host:
             old_status, _ = await self._probe(old_host)
-            if old_status is not None and old_status.host_id == entry.unique_id:
-                return "address_conflict"
-        return None
+            if old_status is not None and _same_console(old_status.host_id, entry.unique_id):
+                return self.async_abort(reason="address_conflict")
+        self._host, self._host_id, self._name = new_host, entry.unique_id or "", entry.title
+        self._old_host = old_host or ""
+        self.context["title_placeholders"] = {"name": entry.title, "host": new_host}
+        return await self.async_step_address_change()
+
+    async def async_step_address_change(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm the new address of a configured console (from DHCP discovery)."""
+        placeholders = {"name": md_safe(self._name), "old_host": self._old_host, "host": self._host}
+        if user_input is None:
+            return self.async_show_form(
+                step_id="address_change", description_placeholders=placeholders
+            )
+        entry = self._known_entry(self._host_id)
+        if entry is None:
+            return self.async_abort(reason="unknown")
+        status, error = await self._probe(self._host)
+        if status is None:
+            return self.async_show_form(
+                step_id="address_change",
+                errors={"base": error or "unknown"},
+                description_placeholders=placeholders,
+            )
+        if not _same_console(status.host_id, self._host_id):
+            return self.async_abort(reason="wrong_device")
+        return self.async_update_reload_and_abort(
+            entry, data_updates={CONF_HOST: self._host}, reason="address_updated"
+        )
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -255,7 +304,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             return self.async_show_form(
                 step_id="discovery_confirm",
-                description_placeholders={"name": self._name, "host": self._host},
+                description_placeholders={"name": md_safe(self._name), "host": self._host},
             )
         # Host, host ID and name are already set: join the common setup at the mode menu.
         return await self.async_step_mode()
@@ -288,8 +337,11 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         self, found: list[DiscoveredConsole], user_input: dict[str, Any]
     ) -> ConfigFlowResult:
         """Show the consoles a search found, without the ones that are already configured."""
-        configured = self._async_current_ids()
-        self._scan_results = {c.address: c for c in found if c.host_id not in configured}
+        # Ignored consoles are offered again: searching is how the user takes "ignore" back.
+        configured = {i.upper() for i in self._async_current_ids(include_ignore=False) if i}
+        self._scan_results = {
+            c.address: c for c in found if c.host_id and c.host_id.upper() not in configured
+        }
         if not self._scan_results:
             return self._show_user_form(user_input, {"base": "no_consoles_found"})
         return await self.async_step_scan_results()
@@ -380,7 +432,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
                     step_id="pair",
                     data_schema=vol.Schema({vol.Required(CONF_PIN): str}),
                     errors={"base": "invalid_pin"},
-                    description_placeholders={"name": self._name},
+                    description_placeholders={"name": md_safe(self._name)},
                 )
             try:
                 registration = await async_register(self._host, pin, self._account_id)
@@ -413,7 +465,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="pair",
             data_schema=vol.Schema({vol.Required(CONF_PIN): str}),
             errors=errors,
-            description_placeholders={"name": self._name},
+            description_placeholders={"name": md_safe(self._name)},
         )
 
     # --- reauthentication ------------------------------------------------------------------
@@ -426,24 +478,26 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._host = entry.data[CONF_HOST]
         self._host_id = entry.data.get(CONF_HOST_ID) or entry.unique_id or ""
         self._name = entry.title
+        # HA only puts the name in the context; flow_title also shows the address.
+        self.context["title_placeholders"] = {"name": entry.title, "host": self._host}
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        placeholders = {"name": md_safe(self._name), "host": self._host}
         if user_input is None:
             return self.async_show_form(
-                step_id="reauth_confirm",
-                description_placeholders={"name": self._name, "host": self._host},
+                step_id="reauth_confirm", description_placeholders=placeholders
             )
         status, error = await self._probe(self._host)
         if status is None:
             return self.async_show_form(
                 step_id="reauth_confirm",
                 errors={"base": error or "unknown"},
-                description_placeholders={"name": self._name, "host": self._host},
+                description_placeholders=placeholders,
             )
-        if status.host_id != self._host_id:
+        if not _same_console(status.host_id, self._host_id):
             return self.async_abort(reason="wrong_device")
         return await self.async_step_account()
 
@@ -453,7 +507,9 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Read-only entries choose between a new address and pairing; full ones, the address."""
-        if entry_mode(self._get_reconfigure_entry().data) == MODE_MONITOR:
+        entry = self._get_reconfigure_entry()
+        self.context["title_placeholders"] = {"name": entry.title, "host": entry.data[CONF_HOST]}
+        if entry_mode(entry.data) == MODE_MONITOR:
             return await self.async_step_reconfigure_menu()
         return await self.async_step_reconfigure_address(user_input)
 
@@ -478,7 +534,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
                 status, error = await self._probe(host)
             if status is None:
                 errors["base"] = error or "unknown"
-            elif status.host_id != (entry.data.get(CONF_HOST_ID) or entry.unique_id):
+            elif not _same_console(status.host_id, entry.data.get(CONF_HOST_ID) or entry.unique_id):
                 errors["base"] = "wrong_device"
             else:
                 return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
@@ -499,7 +555,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
         self._host = entry.data[CONF_HOST]
         self._host_id = entry.data.get(CONF_HOST_ID) or entry.unique_id or ""
         self._name = entry.title
-        placeholders = {"name": self._name}
+        placeholders = {"name": md_safe(self._name)}
         if user_input is None:
             return self.async_show_form(
                 step_id="reconfigure_pair", description_placeholders=placeholders
@@ -511,7 +567,7 @@ class Ps5ConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors={"base": error or "unknown"},
                 description_placeholders=placeholders,
             )
-        if status.host_id != self._host_id:
+        if not _same_console(status.host_id, self._host_id):
             return self.async_abort(reason="wrong_device")
         return await self.async_step_account()
 

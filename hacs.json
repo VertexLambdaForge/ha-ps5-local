@@ -1,4 +1,6 @@
 {
   "name": "PlayStation 5 (local)",
-  "homeassistant": "2026.10.0"
+  "homeassistant": "2026.10.0",
+  "zip_release": true,
+  "filename": "ps5_local.zip"
 }

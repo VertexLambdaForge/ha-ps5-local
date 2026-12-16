@@ -53,6 +53,33 @@ class Ps5Coordinator(DataUpdateCoordinator[HostStatus]):
         self.off_grace: float = OFF_GRACE_SECONDS
         self._now: Callable[[], float] = time.monotonic  # replaced by tests
         self._silent_since: float | None = None  # first poll without an answer, or None
+        self._warned_other_device = False
+
+    @property
+    def console_id(self) -> str:
+        """The configured console's ``host-id``, upper case (as DDP reports it)."""
+        entry = self.config_entry
+        return str(entry.data.get(CONF_HOST_ID) or entry.unique_id or "").upper()
+
+    def _from_this_console(self, status: HostStatus) -> HostStatus:
+        """Treat an answer from another device at the saved address as no answer at all.
+
+        Otherwise a second console that got this address would show its state, name and
+        firmware on this entry. Commands refuse such a device on their own (``Ps5Client``).
+        """
+        if status.state is HostState.OFF or not self.console_id:
+            return status
+        if status.host_id is not None and status.host_id.upper() == self.console_id:
+            self._warned_other_device = False
+            return status
+        if not self._warned_other_device:
+            self._warned_other_device = True
+            _LOGGER.warning(
+                "another device answers at the saved address of %s; reporting it as off. "
+                "If the console has a new address, use Reconfigure",
+                self.config_entry.title,
+            )
+        return HostStatus.off()
 
     async def _async_update_data(self) -> HostStatus:
         try:
@@ -60,6 +87,7 @@ class Ps5Coordinator(DataUpdateCoordinator[HostStatus]):
         except Ps5Error as err:
             # Only real local failures land here (cannot open a socket, malformed reply).
             raise UpdateFailed(f"cannot query the console: {err}") from err
+        status = self._from_this_console(status)
         if status.state is not HostState.OFF:
             self._silent_since = None
             self.last_known = status
@@ -78,14 +106,30 @@ class Ps5Coordinator(DataUpdateCoordinator[HostStatus]):
 
     @callback
     def async_set_updated_data(self, data: HostStatus) -> None:
-        """Data set by a command: a fresh answer, so the silence timer starts over."""
-        self._silent_since = None
+        """Data set by a command.
+
+        An answer starts the silence timer over. ``OFF`` from a command only means the console
+        was silent when the command ran (it is during power transitions), so it gets the same
+        grace as a silent poll instead of turning the state ``off`` at once.
+        """
+        if data.state is HostState.OFF:
+            previous = self.data
+            if previous is not None and previous.state is not HostState.OFF:
+                now = self._now()
+                if self._silent_since is None:
+                    self._silent_since = now
+                if now - self._silent_since < self.off_grace:
+                    return  # keep the last state; the next polls decide
+        else:
+            self._silent_since = None
+            self.last_known = data
         super().async_set_updated_data(data)
 
     def _sync_device_version(self, status: HostStatus) -> None:
         """``device_info`` is only read when an entity is added: push firmware changes ourselves."""
         if not status.system_version:
             return
+        # The device identifier is the host ID exactly as stored (not upper-cased).
         console_id = self.config_entry.data.get(CONF_HOST_ID) or self.config_entry.unique_id
         registry = dr.async_get(self.hass)
         device = registry.async_get_device_by_identifier(

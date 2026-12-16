@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ps5_local.const import CONF_REGISTRATION, DOMAIN
 from custom_components.ps5_local.ps5local import (
@@ -181,6 +182,68 @@ async def test_stored_registration_and_host_reach_the_client(hass, setup_entry, 
     await setup_entry()
     assert client.host == HOST
     assert client.registration == Registration.from_dict(REGISTRATION)
+    assert client.kwargs["expected_host_id"] == HOST_ID  # the identity check is wired in
+
+
+async def test_entry_without_host_id_in_data_still_checks_identity(hass, client) -> None:
+    legacy = MockConfigEntry(
+        domain=DOMAIN, title="TEST-PS5", unique_id=HOST_ID, data={"host": HOST, "mode": "monitor"}
+    )
+    legacy.add_to_hass(hass)
+    await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done()
+    assert client.kwargs["expected_host_id"] == HOST_ID
+
+
+async def test_lowercase_unique_id_is_migrated(hass, client) -> None:
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        title="TEST-PS5",
+        unique_id=HOST_ID.lower(),
+        data={"host": HOST, "host_id": HOST_ID.lower(), "mode": "monitor"},
+    )
+    legacy.add_to_hass(hass)
+    await hass.config_entries.async_setup(legacy.entry_id)
+    await hass.async_block_till_done()
+    assert legacy.unique_id == HOST_ID
+    assert legacy.data["host_id"] == HOST_ID.lower()  # the device identifier is left as it was
+
+
+async def test_device_has_the_paired_mac_connection(hass, setup_entry, client) -> None:
+    """The ``registered_devices`` DHCP matcher finds the console through this connection."""
+    entry = await setup_entry()
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, HOST_ID), entry.entry_id)
+    assert (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff") in device.connections
+
+
+async def test_restart_with_the_console_off_keeps_the_firmware(hass, setup_entry, client) -> None:
+    entry = await setup_entry()
+    registry = dr.async_get(hass)
+    assert registry.async_get_device_by_identifier((DOMAIN, HOST_ID), entry.entry_id).sw_version
+    client.state = HostState.OFF
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    device = registry.async_get_device_by_identifier((DOMAIN, HOST_ID), entry.entry_id)
+    assert device.sw_version == "13000001"
+
+
+async def test_another_device_at_the_saved_address_is_not_this_console(
+    hass, setup_entry, client, caplog
+) -> None:
+    entry = await setup_entry()
+    coordinator = entry.runtime_data
+    coordinator.off_grace = 0  # skip the grace window: the point is the identity
+    client.host_id = "111111111111"
+    client.system_version = "99990000"
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(SENSOR).state == "off"
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, HOST_ID), entry.entry_id)
+    assert device.sw_version == "13000001"  # the other device's firmware is not copied
+    assert coordinator.last_known.system_version == "13000001"
+    assert "another device answers" in caplog.text
+    await coordinator.async_refresh()
+    assert caplog.text.count("another device answers") == 1  # warned once, not every poll
 
 
 async def test_firmware_version_is_kept_current(hass, setup_entry, client) -> None:

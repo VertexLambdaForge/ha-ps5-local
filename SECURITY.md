@@ -17,10 +17,13 @@ the maintainer can look at it; this is a hobby project, so there is no response-
   addresses, host names and identifiers you do not want to share.
 - The local protocol is not authenticated for state queries: a device on your network can answer them. Do not
   rely on this integration for anything safety-critical.
-- **Address changes.** A configured console is moved to a new address by DHCP discovery only if the announcement
-  carries the MAC address the console reported when it was paired and the old address no longer answers as that
-  console. Before sending credentials the integration also checks that the device at the saved address reports the
-  registered `host-id`; this stops accidental cases but a hostile device on the same segment can copy a `host-id`.
+- **Address changes.** A configured console is never moved to a new address automatically. When DHCP discovery
+  sees it at another address while its saved address is silent, Home Assistant shows a card asking you to confirm
+  the new address; check it on the console (*Settings → Network → Connection Status*) before confirming. The MAC
+  address is not used as proof: the console's `host-id` is its MAC address and anyone can read it with one query.
+- **Identity check.** Before sending credentials the integration checks that the device at the saved address
+  answers with the registered `host-id`; a silent address never receives a wake-up packet. This stops accidental
+  cases (a reassigned address, another console), but a hostile device on the same segment can copy a `host-id`.
   Keep the console and Home Assistant on a network segment you control.
 - **Discovery and pairing** rely on unauthenticated broadcast/UDP answers, and the console's own registration
   exchange is weak (see the README). Treat pairing as something to do on a trusted network.

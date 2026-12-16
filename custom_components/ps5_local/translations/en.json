@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "PlayStation 5 (local)",
-        "description": "Leave both fields empty to search for your PS5 in this network: Home Assistant asks every console that is in the same network segment (broadcast), so you do not have to type anything. Or enter the exact IP address of your PS5, **or** a network range to search (for example `192.0.2.0/24`) if the console is on another VLAN. Fill in at most one of the two fields. The console must be on or in rest mode, and reachable from Home Assistant (UDP 9302; full control also needs TCP 9295).\n\nSearching a range sends one small UDP packet to every address of the range (up to 1024 addresses, private RFC 1918 networks only). Use it only on your own network.",
+        "description": "Leave both fields empty to search for your PS5 in this network: Home Assistant asks every console that is in the same network segment (broadcast), so you do not have to type anything. Or enter the exact IP address of your PS5, **or** a network range to search (for example `192.0.2.0/24`) if the console is on another VLAN. Fill in at most one of the two fields. The console must be on or in rest mode, and reachable from Home Assistant (UDP 9302; full control also needs TCP 9295).\n\nSearching a range sends one small UDP packet to every address of the range (up to 1024 addresses, private networks only). Use it only on your own network.",
         "data": {
           "host": "IP address",
           "subnet": "Network range to search (CIDR)"
@@ -33,6 +33,10 @@
         "title": "PlayStation 5 found",
         "description": "A PS5 named **{name}** was found at {host}. Do you want to set it up? Next you choose between full control (needs the pairing PIN shown on the console) and read-only state (needs nothing)."
       },
+      "address_change": {
+        "title": "New address for {name}?",
+        "description": "A device that says it is **{name}** answered at **{host}**, and the console no longer answers at its saved address ({old_host}).\n\nBefore you confirm, check on the console itself (**Settings → Network → Connection Status → View Connection Status**) that its IP address is **{host}**. Network announcements are not authenticated: if you did not expect the console to change address, do not confirm."
+      },
       "account": {
         "title": "PlayStation Network account",
         "description": "Pairing needs your numeric PSN account ID. It was found in the PlayStation Network integration. To use a different account, type its ID below.",
@@ -57,7 +61,7 @@
       },
       "reauth_confirm": {
         "title": "Pair {name} again",
-        "description": "The console no longer accepts Home Assistant (the pairing was removed or the console was reset). Check that **{host}** is really your console's address, then pair it again with a new PIN."
+        "description": "The console no longer accepts Home Assistant (the pairing was removed or the console was reset). Check that **{host}** is really your console's address, then pair it again with a new PIN. If the console now has another address, close this, use **Reconfigure** on the integration to change it first, and then come back."
       },
       "reconfigure_menu": {
         "title": "Reconfigure the console",
@@ -102,8 +106,8 @@
       "wrong_device": "The console at the saved address is not the one that was configured.",
       "reauth_not_needed": "This console is in read-only mode: there is no pairing to renew.",
       "paired": "The console is paired. Turning it on and off is now available.",
-      "dhcp_mismatch": "The network announcement does not come from the paired console (different MAC address), so the saved address was not changed.",
-      "address_conflict": "A console is still answering at the saved address, so it was not moved."
+      "address_conflict": "A console is still answering at the saved address, so it was not moved.",
+      "address_updated": "The console address was updated."
     }
   },
   "options": {
