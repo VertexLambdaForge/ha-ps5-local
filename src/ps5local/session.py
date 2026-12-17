@@ -18,7 +18,8 @@ import struct
 
 from . import _http
 from .crypto import NONCE_LENGTH, RP_VERSION, SessionCrypto, is_hex
-from .errors import Ps5AuthError, Ps5BusyError, Ps5Error, Ps5ProtocolError
+from .ddp import require_ipv4
+from .errors import Ps5AuthError, Ps5BusyError, Ps5ProtocolError
 from .models import Registration
 
 _LOGGER = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ async def async_standby(
     :class:`Ps5BusyError` if another Remote Play client holds the session,
     :class:`Ps5AuthError` if the registration was revoked.
     """
+    require_ipv4(host)
     ctrl = await _open_control(host, registration, port, timeout)
     try:
         ctrl.writer.write(_STANDBY_PACKET)
@@ -184,7 +186,5 @@ async def async_standby(
     except OSError as err:
         # A reset right after sending is the console going to sleep: not an error.
         _LOGGER.debug("control connection closed after standby: %s", err)
-    except Ps5Error:
-        raise
     finally:
         ctrl.close()

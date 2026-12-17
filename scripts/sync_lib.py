@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Keep the copy of ps5local bundled in the integration identical to ``src/ps5local``.
 
-HACS installs only ``custom_components/ps5_local/``, so the library must live inside it.
-``src/ps5local`` is the single source of truth; run this after editing it.
+HACS installs only ``custom_components/ps5_local/``, so the library must live inside it, and so
+must the license (MIT, plus the ISC notice that travels inside the library as
+THIRD_PARTY_NOTICES.md). ``src/ps5local`` and ``LICENSE`` are the single source of truth; run
+this after editing them.
 
     python scripts/sync_lib.py          # copy
     python scripts/sync_lib.py --check  # exit 1 if the copy is out of date (used in CI)
@@ -18,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src" / "ps5local"
 DST = ROOT / "custom_components" / "ps5_local" / "ps5local"
+LICENSE_SRC = ROOT / "LICENSE"
+LICENSE_DST = ROOT / "custom_components" / "ps5_local" / "LICENSE"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info", "__main__.py")
 
 
@@ -31,6 +35,8 @@ def _files(base: Path) -> dict[str, Path]:
 
 def in_sync() -> bool:
     src, dst = _files(SRC), _files(DST) if DST.exists() else {}
+    if not LICENSE_DST.exists() or not filecmp.cmp(LICENSE_SRC, LICENSE_DST, shallow=False):
+        return False
     return src.keys() == dst.keys() and all(filecmp.cmp(src[k], dst[k], shallow=False) for k in src)
 
 
@@ -44,7 +50,8 @@ def main() -> int:
     if DST.exists():
         shutil.rmtree(DST)
     shutil.copytree(SRC, DST, ignore=IGNORE)
-    print(f"copied {SRC.relative_to(ROOT)} -> {DST.relative_to(ROOT)}")
+    shutil.copyfile(LICENSE_SRC, LICENSE_DST)
+    print(f"copied {SRC.relative_to(ROOT)} -> {DST.relative_to(ROOT)} and the LICENSE")
     return 0
 
 

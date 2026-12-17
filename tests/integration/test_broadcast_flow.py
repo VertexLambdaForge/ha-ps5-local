@@ -19,7 +19,7 @@ from custom_components.ps5_local.ps5local import (
     Ps5ConnectionError,
 )
 
-from .conftest import HOST, HOST_ID, status
+from .conftest import HOST, HOST_ID, fake_setup, status
 
 DISCOVER = "custom_components.ps5_local.config_flow.async_discover_broadcast"
 ADDRESSES = "custom_components.ps5_local.config_flow.async_get_ipv4_broadcast_addresses"
@@ -88,7 +88,7 @@ async def test_empty_fields_search_this_network_and_pick_a_console(
     assert result["type"] is FlowResultType.MENU and result["step_id"] == "mode"
     assert result["description_placeholders"] == {"name": "LIVING-ROOM"}
 
-    with patch("custom_components.ps5_local.async_setup_entry", return_value=True):
+    with patch("custom_components.ps5_local.async_setup_entry", side_effect=fake_setup):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {"next_step_id": "monitor"}
         )
@@ -118,6 +118,21 @@ async def test_already_configured_consoles_are_excluded(
     assert result["step_id"] == "scan_results"
     options = result["data_schema"].schema["console"].config["options"]
     assert [o["value"] for o in options] == [OTHER_HOST]
+
+
+async def test_an_ignored_console_is_offered_again(hass: HomeAssistant) -> None:
+    """Searching is how the user takes back an "Ignore" on the discovery card."""
+    ignored = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_IGNORE, "unique_id": HOST_ID},
+        data={"unique_id": HOST_ID, "title": "TEST-PS5"},
+    )
+    assert ignored["type"] is FlowResultType.CREATE_ENTRY
+    result = await _start(hass)
+    result, _, _, _ = await _submit(hass, result["flow_id"], {}, found=[_console()])
+    assert result["step_id"] == "scan_results"
+    options = result["data_schema"].schema["console"].config["options"]
+    assert [o["value"] for o in options] == [HOST]
 
 
 async def test_only_configured_consoles_found_is_an_error(

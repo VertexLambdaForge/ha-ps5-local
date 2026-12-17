@@ -17,7 +17,9 @@ REST_PORT = 9295
 USER_AGENT = "remoteplay Windows"
 _MAX_HEADER_BYTES = 16 * 1024
 _MAX_BODY_BYTES = 64 * 1024
-_DIGITS = re.compile(r"[0-9]+")
+# Bounded on purpose: int() of a 4300+ digit string raises ValueError, not Ps5Error.
+_STATUS = re.compile(r"[0-9]{3}")
+_LENGTH = re.compile(r"[0-9]{1,9}")
 
 
 class ConnectRefusedError(Ps5ConnectionError):
@@ -109,7 +111,7 @@ async def _read_response(
 
     lines = raw_head.decode("latin-1").split("\r\n")
     parts = lines[0].split(" ", 2)
-    if len(parts) < 2 or not parts[0].startswith("HTTP/") or _DIGITS.fullmatch(parts[1]) is None:
+    if len(parts) < 2 or not parts[0].startswith("HTTP/") or _STATUS.fullmatch(parts[1]) is None:
         raise Ps5ProtocolError("malformed HTTP status line")
     headers: dict[str, str] = {}
     for line in lines[1:]:
@@ -117,15 +119,16 @@ async def _read_response(
         if sep:
             headers[name.strip().lower()] = value.strip()
 
-    length = headers.get("content-length", "0")
+    length_text = headers.get("content-length", "0")
     body = b""
-    if _DIGITS.fullmatch(length) is None:
+    if _LENGTH.fullmatch(length_text) is None:
         raise Ps5ProtocolError("malformed Content-Length")
-    if int(length) > _MAX_BODY_BYTES:
+    length = int(length_text)
+    if length > _MAX_BODY_BYTES:
         raise Ps5ProtocolError("HTTP response body too large")
-    if int(length) > 0:
+    if length > 0:
         try:
-            body = await reader.readexactly(int(length))
+            body = await reader.readexactly(length)
         except asyncio.IncompleteReadError as err:
             raise Ps5ProtocolError("truncated HTTP response body") from err
     return HttpResponse(

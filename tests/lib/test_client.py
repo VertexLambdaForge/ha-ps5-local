@@ -8,7 +8,7 @@ import pytest
 
 from ps5local import client as client_mod
 from ps5local.client import Ps5Client
-from ps5local.errors import Ps5AuthError, Ps5BusyError
+from ps5local.errors import Ps5AuthError, Ps5BusyError, Ps5ConnectionError, Ps5ProtocolError
 from ps5local.models import HostState, HostStatus, Registration
 
 REG = Registration(regist_key="31323334353637383930616263646566", rp_key="ab" * 16)
@@ -65,11 +65,76 @@ async def test_wake_is_noop_when_already_on(calls: Calls) -> None:
     assert calls.events == []
 
 
-@pytest.mark.parametrize("state", [HostState.STANDBY, HostState.OFF])
-async def test_wake_sends_wakeup_when_not_on(calls: Calls, state: HostState) -> None:
-    calls.states = [state]
+async def test_wake_sends_wakeup_from_standby(calls: Calls) -> None:
+    calls.states = [HostState.STANDBY]
     await Ps5Client("h", REG).async_wake()
     assert calls.events == ["wake"]
+
+
+async def test_wake_never_sends_the_key_to_a_silent_address(calls: Calls) -> None:
+    calls.states = [HostState.OFF]
+    status = await Ps5Client("h", REG).async_wake(timeout=0.3)
+    assert status.state is HostState.OFF
+    assert calls.events == []
+
+
+async def test_wake_waits_for_a_silent_console_to_answer(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_mod, "_SILENT_POLL_INTERVAL", 0.01)
+    calls.states = [HostState.OFF, HostState.OFF, HostState.STANDBY]
+    status = await Ps5Client("h", REG, expected_host_id="aabbccddeeff").async_wake(timeout=5)
+    assert status.state is HostState.ON
+    assert calls.events == ["wake"]
+
+
+@pytest.mark.parametrize("host_id", [None, "111111111111"])
+@pytest.mark.parametrize("op", ["async_wake", "async_standby"])
+async def test_wrong_or_missing_identity_gets_no_credentials(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch, op: str, host_id: str | None
+) -> None:
+    state = HostState.STANDBY if op == "async_wake" else HostState.ON
+
+    async def search(host: str, **kw: object) -> HostStatus:
+        return HostStatus(state=state, host_id=host_id)
+
+    monkeypatch.setattr(client_mod.ddp, "async_search", search)
+    with pytest.raises(Ps5ConnectionError):
+        await getattr(Ps5Client("h", REG, expected_host_id="aabbccddeeff"), op)()
+    assert calls.events == []
+
+
+async def test_identity_check_is_case_insensitive(calls: Calls) -> None:
+    calls.states = [HostState.STANDBY]
+    status = await Ps5Client("h", REG, expected_host_id="aabbccddeeff").async_wake()
+    assert status.state is HostState.ON
+    assert calls.events == ["wake"]
+
+
+async def test_garbage_first_answer_is_treated_as_silence(
+    calls: Calls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_mod, "_SILENT_POLL_INTERVAL", 0.01)
+    answers: list[object] = [Ps5ProtocolError("garbage"), _status(HostState.STANDBY)]
+
+    async def search(host: str, **kw: object) -> HostStatus:
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        assert isinstance(answer, HostStatus)
+        return answer
+
+    monkeypatch.setattr(client_mod.ddp, "async_search", search)
+    status = await Ps5Client("h", REG).async_wake(timeout=5)
+    assert status.state is HostState.ON
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), -1.0])
+async def test_unbounded_timeouts_are_refused(calls: Calls, timeout: float) -> None:
+    with pytest.raises(ValueError):
+        await Ps5Client("h", REG).async_wake(timeout=timeout)
+    with pytest.raises(ValueError):
+        await Ps5Client("h", REG).async_standby(timeout=timeout)
 
 
 @pytest.mark.parametrize("state", [HostState.STANDBY, HostState.OFF])

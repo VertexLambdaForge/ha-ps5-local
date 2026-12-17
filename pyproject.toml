@@ -1,21 +1,23 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ps5local"
-version = "0.1.0.dev0"
+version = "0.1.1"
 description = "Minimal async local-network client for PlayStation 5 (DDP discovery, wake, standby)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+# MIT for this project; ISC for the parts ported from playactor (see THIRD_PARTY_NOTICES.md).
+license = "MIT AND ISC"
+license-files = ["LICENSE", "src/ps5local/THIRD_PARTY_NOTICES.md"]
 dependencies = ["cryptography>=42"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.17,<0.18", "mypy>=1.10"]
 
 [tool.setuptools.package-data]
-ps5local = ["py.typed"]
+ps5local = ["py.typed", "THIRD_PARTY_NOTICES.md"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

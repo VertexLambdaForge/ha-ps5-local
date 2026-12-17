@@ -2,7 +2,7 @@
 # Run every check locally. Library tests need real loopback sockets (plain venv); the
 # integration tests run in the Home Assistant venv, whose pytest plugin blocks sockets.
 #   python3 -m venv .venv    && .venv/bin/pip install -e '.[dev]' mypy
-#   python3 -m venv .venv-ha && .venv-ha/bin/pip install pytest-homeassistant-custom-component==0.13.375 ruff==0.17.6 mypy
+#   python3 -m venv .venv-ha && .venv-ha/bin/pip install -r requirements/integration.txt -r requirements/lint.txt
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 scripts/sync_lib.py --check

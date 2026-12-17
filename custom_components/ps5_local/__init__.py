@@ -36,8 +36,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: Ps5ConfigEntry) -> bool:
         except (KeyError, TypeError) as err:
             raise ConfigEntryAuthFailed("the stored registration is missing or invalid") from err
 
+    # DDP reports host IDs in upper case and lookups use that spelling: align older entries.
+    if entry.unique_id and entry.unique_id != entry.unique_id.upper():
+        hass.config_entries.async_update_entry(entry, unique_id=entry.unique_id.upper())
+
     client = Ps5Client(
-        entry.data[CONF_HOST], registration, expected_host_id=entry.data.get(CONF_HOST_ID)
+        entry.data[CONF_HOST],
+        registration,
+        expected_host_id=entry.data.get(CONF_HOST_ID) or entry.unique_id,
     )
     interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
     coordinator = Ps5Coordinator(hass, entry, client, interval)

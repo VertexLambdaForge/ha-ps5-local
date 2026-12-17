@@ -43,9 +43,10 @@ The PS5 does **not** report the running game over the local network, so there is
 ## Discovery
 
 When a Sony device gets a DHCP lease, Home Assistant asks the console itself (DDP) whether it is a PS5 and,
-if so, offers it under *Discovered* so you only confirm and pair. A console that is already configured but
-got a new IP address is updated and reloaded automatically when its DHCP hostname (`ps5-*`) or MAC prefix
-matches; one you *Ignore* is not offered again.
+if so, offers it under *Discovered* so you only confirm and pair. If a console that is already configured shows
+up at a new IP address while its saved address is silent, a *Discovered* card asks you to confirm the new
+address (it never moves on its own; see *Security notes*). One you *Ignore* is not offered again by DHCP, but
+the search with both fields empty still finds it.
 Limit: Home Assistant only sees DHCP traffic of its own network segment, so a console on another VLAN is not
 discovered this way: add it by IP address.
 
@@ -120,6 +121,9 @@ never asked to re-authenticate (there is no pairing to revoke).
   only while you do it.
 - **Check what you pair with.** Discovery (DHCP, broadcast, range search) does not authenticate the console:
   confirm that the address and name shown are yours before entering the PIN.
+- **Address changes need your confirmation.** If DHCP sees the console at a new address while the saved one is
+  silent, a discovery card asks before anything moves. Confirm only after checking the address on the console
+  (*Settings → Network → Connection Status*). You can also change it yourself with *Reconfigure*.
 - **The pairing keys are stored like any Home Assistant credential**, in plain text in the config entry and in
   every Home Assistant backup. Use encrypted backups. If you remove the integration or pair again, also remove
   the old linked device on the console if it lists one (the exact menu may vary).
@@ -133,7 +137,7 @@ Tested on one PS5 (current firmware as of December 2026) with Home Assistant 202
 the network-range search and the handling of the console's silent periods. **Not yet tested on real hardware**
 (covered only by simulated tests):
 
-- DHCP discovery and the automatic IP update (and whether every PS5 uses a `ps5-*` DHCP host name).
+- DHCP discovery and the address-change confirmation (and whether every PS5 uses a `ps5-*` DHCP host name).
 - The broadcast search (both fields empty).
 - Read-only mode on a real installation.
 - A console that loses power: it should read `off` after about a minute.
@@ -142,7 +146,8 @@ the network-range search and the handling of the console's silent periods. **Not
   again; a really removed pairing should behave the same, but this is unconfirmed.
 
 Also: the PS5 does not report the running game over the local network; a Sony firmware update may change the
-protocol without notice; `turn_on`/`turn_off` wait until the console reaches the target state (up to ~45 s).
+protocol without notice; `turn_on` waits up to 45 s and `turn_off` up to about 40 s for the console to reach the target state
+(turning on first waits, within those 45 s, for a silent console to answer before sending anything).
 Please attach the integration's **diagnostics** (already redacted) to bug reports and remove IP addresses and
 names from any log you paste.
 
@@ -187,7 +192,9 @@ Integración local (sin la nube de Sony) de Home Assistant para PS5: **estado, e
   *Permitir encender la PS5 desde la red*. Los nombres exactos de los menús pueden variar según el idioma de la consola.
 - **Red:** UDP 9302 y TCP 9295 desde Home Assistant hacia la consola (y UDP 9295 solo al emparejar).
 - **Descubrimiento:** si la consola pide una IP por DHCP, Home Assistant la ofrece sola (la confirma preguntándole a la
-  propia consola) y actualiza su IP si cambia. Solo ve el DHCP de su propio segmento de red: en otra VLAN agrégala por IP.
+  propia consola). Si una consola ya configurada aparece en otra IP, una tarjeta te pide confirmar la dirección nueva:
+  compruébala antes en la consola (Ajustes → Red → Estado de la conexión). Solo ve el DHCP de su propio segmento de
+  red: en otra VLAN agrégala por IP.
 - **Encontrar la consola:** deja vacíos la IP y el rango para buscar en esta red: se envía un broadcast
   por cada interfaz de red de Home Assistant y se listan las consolas que respondan. Solo ve tu mismo
   segmento de red (el broadcast no cruza VLAN). Si la consola está en otra VLAN, deja vacía la IP y escribe un
@@ -197,8 +204,22 @@ Integración local (sin la nube de Sony) de Home Assistant para PS5: **estado, e
   *PlayStation Network*; si no, escribes tu ID numérico) → PIN de **Ajustes → Sistema → Uso a distancia →
   Vincular dispositivo**. El ID de cuenta y el PIN no se guardan.
 
+## Interoperability and legal notes
+
+- This is an unofficial, non-commercial project. It is not affiliated with, endorsed or sponsored by Sony
+  Interactive Entertainment. "PlayStation" and "PS5" are trademarks of Sony Interactive Entertainment Inc.
+- Its only purpose is interoperability between Home Assistant and **your own** console: it pairs only with the
+  PIN that the console itself shows, then reads the power state, turns the console on and puts it to rest.
+- It does not stream video or audio, does not decrypt games or any other content, and does not talk to
+  PlayStation Network (the optional PSN account ID is read from the official Home Assistant integration).
+- Using an unofficial client may be against Sony's terms for the console or the PSN account; whether to use it
+  is your decision and your responsibility.
+
 ## Licensing and prior art
 
-MIT. The protocol was studied from public sources; the registration/authentication crypto is ported from
-[playactor](https://github.com/dhleong/playactor) (ISC, © Daniel Leong) with attribution. No GPL/AGPL code
-(pyremoteplay, chiaki-ng) is copied. "PlayStation" is a trademark of Sony Interactive Entertainment.
+MIT (`LICENSE`, also shipped inside `custom_components/ps5_local/`). The protocol was studied from public
+sources; the registration/authentication crypto and its key tables are ported from
+[playactor](https://github.com/dhleong/playactor) (ISC, © Daniel Leong) with attribution, and playactor in turn
+builds on the public research of chiaki/chiaki-ng. The key tables are constants of Sony's protocol, generated
+from a pinned playactor commit by `scripts/gen_keys.py` and checked by hash. No GPL/AGPL code (pyremoteplay,
+chiaki-ng) is copied. Details: `src/ps5local/THIRD_PARTY_NOTICES.md`.

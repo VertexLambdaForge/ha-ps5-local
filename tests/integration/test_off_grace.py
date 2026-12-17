@@ -109,5 +109,33 @@ async def test_a_command_result_is_not_masked_by_the_silence_that_follows(
         assert hass.states.get(PLAYER).state == "off"
 
 
+async def test_turn_off_during_silence_keeps_the_grace(hass, setup_entry, client, clock) -> None:
+    """The console went to rest with its controller and is silent; the player still shows on.
+
+    Turning it off then finds nothing to do (``OFF``). That must not report ``off`` at once:
+    an automation that cuts the power on ``off`` would fire with the console resting.
+    """
+    coordinator = await _setup(hass, setup_entry, client, clock, HostState.ON)
+    await _poll(hass, coordinator, client, HostState.OFF, advance=10)  # silent, grace holds "on"
+    assert hass.states.get(SENSOR).state == "on"
+    await hass.services.async_call("media_player", "turn_off", {"entity_id": PLAYER}, blocking=True)
+    assert hass.states.get(SENSOR).state == "on"  # still within the grace window
+    await _poll(hass, coordinator, client, HostState.STANDBY, advance=10)
+    assert hass.states.get(SENSOR).state == "standby"
+
+
+async def test_a_command_answer_restarts_the_silence_timer(
+    hass, setup_entry, client, clock
+) -> None:
+    coordinator = await _setup(hass, setup_entry, client, clock, HostState.STANDBY)
+    await _poll(hass, coordinator, client, HostState.OFF, advance=0)  # silence starts at t0
+    clock.t += OFF_GRACE_SECONDS - 10
+    client.state = HostState.STANDBY
+    await hass.services.async_call("media_player", "turn_on", {"entity_id": PLAYER}, blocking=True)
+    assert hass.states.get(SENSOR).state == "on"
+    await _poll(hass, coordinator, client, HostState.OFF, advance=20)  # t0 + grace + 10
+    assert hass.states.get(SENSOR).state == "on"  # the answer to the command reset the timer
+
+
 async def test_grace_window_is_not_shorter_than_the_measured_gap() -> None:
     assert OFF_GRACE_SECONDS >= 45  # measured silences after entering rest mode: up to ~40 s

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import types
 from collections.abc import Callable, Iterator
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -46,6 +47,8 @@ class FakeClient:
     def __init__(self, host: str, registration: Registration | None = None, **_: Any) -> None:
         self.host = host
         self.registration = registration
+        self.kwargs: dict[str, Any] = {}
+        self.host_id: str | None = HOST_ID  # what the device at the address reports
         self.state = HostState.ON
         self.system_version = "13000001"
         self.status_error: Exception | None = None
@@ -55,7 +58,7 @@ class FakeClient:
     async def async_status(self) -> HostStatus:
         if self.status_error:
             raise self.status_error
-        return status(self.state, system_version=self.system_version)
+        return status(self.state, system_version=self.system_version, host_id=self.host_id)
 
     async def async_wake(self, **_: Any) -> HostStatus:
         self.calls.append("wake")
@@ -74,6 +77,12 @@ class FakeClient:
         return status(self.state)
 
 
+async def fake_setup(hass: HomeAssistant, entry: Any) -> bool:
+    """Stand-in for ``async_setup_entry`` in flow tests: leaves what the real unload reads."""
+    entry.runtime_data = SimpleNamespace(platforms=[])
+    return True
+
+
 @pytest.fixture(autouse=True)
 def _enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Let the test Home Assistant load custom_components/ps5_local."""
@@ -83,9 +92,9 @@ def _enable_custom_integrations(enable_custom_integrations: None) -> None:
 def client() -> Iterator[FakeClient]:
     fake = FakeClient(HOST)
 
-    def factory(host: str, registration: Registration | None = None, **_: Any) -> FakeClient:
+    def factory(host: str, registration: Registration | None = None, **kwargs: Any) -> FakeClient:
         # Record what the integration hands to the client, so tests can check it.
-        fake.host, fake.registration = host, registration
+        fake.host, fake.registration, fake.kwargs = host, registration, kwargs
         return fake
 
     with patch("custom_components.ps5_local.Ps5Client", side_effect=factory):
